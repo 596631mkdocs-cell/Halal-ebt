@@ -1,0 +1,33 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Tests
+        run: |
+          python -m pip install pytest
+          python -m pytest
+      - name: Het logboek klopt
+        run: python -m halal_ebt.logboek controleer
+        env:
+          PYTHONPATH: src
+      - name: De test van de test
+        run: python -m halal_ebt.zelftest
+        env:
+          PYTHONPATH: src
