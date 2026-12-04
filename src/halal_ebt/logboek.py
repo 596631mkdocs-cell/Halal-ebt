@@ -55,6 +55,14 @@ class Logboek:
     def pogingen(self, hypothese: str) -> list[dict]:
         return [r for r in self.regels() if r["soort"] == "poging" and r["inhoud"]["hypothese"] == hypothese]
 
+    def vastgelegd(self, hypothese: str) -> dict[str, dict]:
+        """De keuzes die voor deze hypothese zijn vastgelegd. Per onderwerp telt de laatste."""
+        return {
+            r["inhoud"]["onderwerp"]: r["inhoud"]["keuze"]
+            for r in self.regels()
+            if r["soort"] == "vastlegging" and r["inhoud"]["hypothese"] == hypothese
+        }
+
     def controleer(self) -> list[str]:
         """Geef een lijst met wat er niet klopt. Een lege lijst betekent: alles in orde."""
         problemen = []
@@ -135,6 +143,18 @@ class Logboek:
             )
         return self._leg_bestand_vast("wijziging", hypothese, bestand, {"reden": reden}, tijd)
 
+    def leg_vast(self, hypothese: str, onderwerp: str, keuze: dict, tijd: datetime | None = None) -> dict:
+        """Leg een keuze vast die vóór de eerste test moet vaststaan, zoals de databron of de kosten.
+
+        Wie een keuze herziet, legt haar opnieuw vast: de oude blijft in het logboek staan.
+        Na de eerste aangemelde test kan dat niet meer.
+        """
+        if not any(r["soort"] == "hypothese" and r["inhoud"]["hypothese"] == hypothese for r in self.regels()):
+            raise LogboekFout(f"{hypothese} staat niet in het logboek")
+        if self.pogingen(hypothese):
+            raise LogboekFout(f"{hypothese} is al getest; een keuze vastleggen kan alleen vóór de eerste test")
+        return self.voeg_toe("vastlegging", {"hypothese": hypothese, "onderwerp": onderwerp, "keuze": keuze}, tijd)
+
     def registreer_poging(
         self,
         hypothese: str,
@@ -143,11 +163,13 @@ class Logboek:
         eind: str,
         *,
         kluis: bool = False,
+        toelichting: str | None = None,
         tijd: datetime | None = None,
     ) -> dict:
         """Meld een test aan vóórdat hij draait. Elke aanmelding telt als poging.
 
-        Een test op de kluisdata mag per hypothese precies één keer.
+        Een test op de kluisdata mag per hypothese precies één keer. ``toelichting`` is
+        voor een poging die uitleg nodig heeft, zoals een herhaling.
         """
         regels = self.regels()
         if not any(r["soort"] == "hypothese" and r["inhoud"]["hypothese"] == hypothese for r in regels):
@@ -155,6 +177,8 @@ class Logboek:
         if kluis and any(r["inhoud"].get("kluis") for r in self.pogingen(hypothese)):
             raise KluisAlOpen(f"{hypothese} is al een keer op de kluisdata getoetst")
         inhoud = {"hypothese": hypothese, "variant": variant, "begin": begin, "eind": eind, "kluis": kluis}
+        if toelichting:
+            inhoud["toelichting"] = toelichting
         return self.voeg_toe("poging", inhoud, tijd)
 
     def registreer_uitkomst(self, poging: int, uitkomst: dict, tijd: datetime | None = None) -> dict:

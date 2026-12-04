@@ -104,6 +104,30 @@ def test_na_de_eerste_test_ligt_de_tekst_vast(logboek):
         logboek.wijzig_hypothese("H10", "voorregistraties/H9.md", "bestaat niet")
 
 
+def test_een_keuze_vastleggen_kan_alleen_voor_de_eerste_test(logboek):
+    assert logboek.vastgelegd("H9") == {}
+    logboek.leg_vast("H9", "databron", {"bron": "A"})
+    logboek.leg_vast("H9", "kosten", {"spread": 0.001})
+    logboek.leg_vast("H9", "databron", {"bron": "B", "reden": "A bleek onvolledig"})  # herzien mag, en blijft zichtbaar
+    assert logboek.vastgelegd("H9") == {"databron": {"bron": "B", "reden": "A bleek onvolledig"}, "kosten": {"spread": 0.001}}
+    assert [regel["soort"] for regel in logboek.regels()] == ["hypothese"] + ["vastlegging"] * 3
+    with pytest.raises(LogboekFout, match="staat niet in het logboek"):
+        logboek.leg_vast("H10", "databron", {"bron": "A"})
+
+    logboek.registreer_poging("H9", {"maanden": 12}, "2012-01-01", "2022-12-31")
+    with pytest.raises(LogboekFout, match="alleen vóór de eerste test"):
+        logboek.leg_vast("H9", "databron", {"bron": "C"})
+    assert logboek.vastgelegd("H9")["databron"]["bron"] == "B" and logboek.controleer() == []
+
+
+def test_een_poging_kan_een_toelichting_dragen(logboek):
+    gewoon = logboek.registreer_poging("H9", {"maanden": 12}, "2012-01-01", "2022-12-31")
+    herhaald = logboek.registreer_poging("H9", {"maanden": 12}, "2012-01-01", "2022-12-31", toelichting="stroomstoring")
+    assert "toelichting" not in gewoon["inhoud"] and herhaald["inhoud"]["toelichting"] == "stroomstoring"
+    kluis = open_de_kluis(logboek, "H9", {"maanden": 12}, "2023-01-01", "2026-12-31", toelichting="tot en met november")
+    assert kluis["inhoud"]["kluis"] is True and kluis["inhoud"]["toelichting"] == "tot en met november"
+
+
 def test_de_kluis_gaat_per_hypothese_een_keer_open(logboek):
     (logboek.pad.parent / "voorregistraties" / "H8.md").write_text("Een ander idee.\n", encoding="utf-8")
     logboek.registreer_hypothese("H8", "een ander idee", "voorregistraties/H8.md", "2026-12-03")
@@ -131,6 +155,9 @@ def test_buiten_de_kluis_blijft_alleen_wat_voor_de_grens_bekend_was():
     ]
     assert buiten_de_kluis(koersen, cijfers, "dagdata") == (koersen[:1], cijfers[:1])
     assert buiten_de_kluis(koersen, cijfers, "crypto") == (koersen, cijfers)
+    # De grens mag ook als moment worden opgegeven. Wat precies op de grens bekend wordt, ligt in de kluis.
+    assert buiten_de_kluis(koersen, cijfers, datetime(2023, 1, 1, tzinfo=UTC)) == (koersen[:1], cijfers[:1])
+    assert buiten_de_kluis(koersen, cijfers, koersen[1].tijd) == (koersen[:1], cijfers[:1])
 
 
 def test_controleren_vanaf_de_opdrachtregel(logboek, capsys):

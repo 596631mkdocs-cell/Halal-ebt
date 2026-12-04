@@ -22,16 +22,21 @@ KLUIS_BEGINT = {
 
 
 def buiten_de_kluis(
-    koersen: Iterable[Koers], waarnemingen: Iterable[Waarneming], soort: str
+    koersen: Iterable[Koers], waarnemingen: Iterable[Waarneming], soort: str | datetime
 ) -> tuple[list[Koers], list[Waarneming]]:
-    """Houd alleen over wat vóór het begin van de kluis bekend was."""
-    grens = KLUIS_BEGINT[soort]
+    """Houd alleen over wat vóór het begin van de kluis bekend was.
+
+    ``soort`` is een soort data uit ``KLUIS_BEGINT``, of het moment zelf waarop de kluis begint.
+    """
+    grens = KLUIS_BEGINT[soort] if isinstance(soort, str) else soort
     return (
         [koers for koers in koersen if koers.tijd < grens],
         [waarneming for waarneming in waarnemingen if waarneming.bekend_op < grens],
     )
 
 
-def open_de_kluis(logboek: Logboek, hypothese: str, variant: dict, begin: str, eind: str) -> dict:
+def open_de_kluis(
+    logboek: Logboek, hypothese: str, variant: dict, begin: str, eind: str, *, toelichting: str | None = None
+) -> dict:
     """Meld de eindtoets op de kluisdata aan. Een tweede keer geeft ``KluisAlOpen``."""
-    return logboek.registreer_poging(hypothese, variant, begin, eind, kluis=True)
+    return logboek.registreer_poging(hypothese, variant, begin, eind, kluis=True, toelichting=toelichting)

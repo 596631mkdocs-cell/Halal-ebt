@@ -1,6 +1,7 @@
 """Het kostenmodel: wat een order kost en wat vasthouden kost.
 
-Elke test draait onder een kostenmodel. De stresstest met dubbele kosten is ``model.maal(2)``.
+Elke test draait onder een kostenmodel. De toets met dubbele kosten uit de zes eisen is
+``model.handel_maal(2)``: de kosten van handelen verdubbelen, de lopende kosten niet.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ class Kostenmodel:
         return abs(waarde) * self.per_kant() + self.vast_per_order
 
     def maal(self, factor: float) -> "Kostenmodel":
-        """Hetzelfde model met alle kosten vermenigvuldigd, voor de stresstest."""
+        """Hetzelfde model met alle kosten vermenigvuldigd, ook de lopende."""
         return replace(
             self,
             naam=f"{self.naam} x{factor:g}",
@@ -42,6 +43,16 @@ class Kostenmodel:
             wisselkosten=self.wisselkosten * factor,
             vast_per_order=self.vast_per_order * factor,
             beheer_per_jaar=self.beheer_per_jaar * factor,
+        )
+
+    def handel_maal(self, factor: float) -> "Kostenmodel":
+        """Alleen de kosten van handelen vermenigvuldigd. De lopende kosten blijven gelijk.
+
+        Lopende kosten drukken wie altijd belegd is het hardst. Ze meeverdubbelen zou
+        vasthouden zwaarder treffen dan de regel, en de stresstest dus makkelijker maken.
+        """
+        return replace(
+            self.maal(factor), naam=f"{self.naam}, handel x{factor:g}", beheer_per_jaar=self.beheer_per_jaar
         )
 
 

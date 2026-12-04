@@ -95,6 +95,16 @@ class Kapot:
         raise RuntimeError("deze strategie is stuk")
 
 
+class ValtOm:
+    """Heeft de knoppen van een echte regel, maar valt om bij de eerste stap."""
+
+    def __init__(self, instrument: str, weken: int = 1):
+        self.instrument = instrument
+
+    def beslis(self, zicht: dict) -> Besluit:
+        raise RuntimeError("omgevallen")
+
+
 class GeenBesluit:
     def beslis(self, zicht: dict):
         return {"doel": {"X": 1.0}}
