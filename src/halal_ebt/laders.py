@@ -18,6 +18,13 @@ Hoe de tijd wordt gezet:
 * Kraken: het tijdstempel is het begin van de kaars (00:00 UTC). De kaars is af en dus
   bekend op het begin plus één dag. Dat wordt ``Koers.tijd``; het begin wordt ``opent``.
   De laatste kaars van de API is nog niet af en valt weg.
+* WisdomTree: de export van de intrinsieke waarde (NAV) per stuk, in dollar, met de hand
+  gedownload van de productpagina (de site weigert automatische aanvragen). De NAV van
+  dag d rust op de LBMA-prijs van die middag in Londen en is na de handelsdag bekend.
+  Bekend op: dag d 22:00 UTC. Omgerekend naar euro met de ECB-koers van dezelfde dag, of
+  anders de laatste die toen al bekend was. Uitvoering tegen de volgende NAV
+  (``uitvoerprijs="slot"``), want de bron heeft geen openingskoers. De lopende kosten van
+  de ETC zitten al in de NAV.
 * ECB-wisselkoers: de referentiekoers van 14:15 CET wordt rond 16:00 CET gepubliceerd.
   Bekend op: die dag 16:00 UTC, na de publicatie in winter- en zomertijd.
 * ECB-rente van de depositofaciliteit: het besluit wordt weken vóór de ingangsdatum
@@ -177,6 +184,88 @@ def ecb_reeks(pad: str | Path, reeks: str) -> list[Waarneming]:
             periode = date.fromisoformat(rij["TIME_PERIOD"])
             waarnemingen.append(Waarneming(reeks, periode.isoformat(), float(rij["OBS_VALUE"]), bekend_op(periode, regel)))
     return waarnemingen
+
+
+# ------------------------------------------------------------------ WisdomTree lezen
+
+WISDOMTREE_UUR = 22  # UTC: na de LBMA-prijs van de middag en na de ECB-koers van 16:00 CET
+
+
+def _xlsx_rijen(pad: str | Path) -> list[list]:
+    """De niet-lege cellen per rij van het eerste werkblad, met alleen wat bij Python zit."""
+    import xml.etree.ElementTree as ET
+
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(pad) as zip_:
+        teksten = []
+        if "xl/sharedStrings.xml" in zip_.namelist():
+            for si in ET.fromstring(zip_.read("xl/sharedStrings.xml")).findall("m:si", ns):
+                teksten.append("".join(t.text or "" for t in si.iter(f"{{{ns['m']}}}t")))
+        blad = ET.fromstring(zip_.read("xl/worksheets/sheet1.xml"))
+    rijen = []
+    for rij in blad.iter(f"{{{ns['m']}}}row"):
+        cellen = []
+        for cel in rij.findall("m:c", ns):
+            soort, v = cel.get("t"), cel.find("m:v", ns)
+            if soort == "inlineStr":
+                cellen.append("".join(t.text or "" for t in cel.iter(f"{{{ns['m']}}}t")))
+            elif v is not None and v.text is not None:
+                cellen.append(teksten[int(v.text)] if soort == "s" else v.text if soort == "str" else float(v.text))
+        if cellen:
+            rijen.append(cellen)
+    return rijen
+
+
+def wisdomtree_nav(pad: str | Path) -> tuple[str | None, list[tuple[date, float]]]:
+    """De productnaam en de reeks (datum, NAV in dollar) uit een export van WisdomTree."""
+    naam, reeks, in_tabel = None, [], False
+    for cellen in _xlsx_rijen(pad):
+        if in_tabel:
+            if not isinstance(cellen[0], str):
+                raise ValueError(f"{pad}: datum als getal ({cellen[0]!r}); verwacht tekst als 2007-04-20")
+            reeks.append((date.fromisoformat(cellen[0][:10]), float(cellen[1])))
+        elif cellen[:2] == ["Date", "NAV"]:
+            in_tabel = True
+        elif isinstance(cellen[0], str) and cellen[0].startswith("WisdomTree "):
+            naam = cellen[0]
+    if not reeks:
+        raise ValueError(f"{pad}: geen tabel met Date en NAV gevonden")
+    for (vorige, _), (volgende, _) in zip(reeks, reeks[1:]):
+        if not vorige < volgende:
+            raise ValueError(f"{pad}: datums lopen niet op bij {volgende}")
+    return naam, reeks
+
+
+def in_euro(instrument: str, nav: list[tuple[date, float]], eurusd: list[Waarneming]) -> list[Koers]:
+    """NAV in dollar naar ``Koers`` in euro, met alleen een ECB-koers die op dat moment bekend was."""
+    koersen_eurusd = sorted(eurusd, key=lambda w: w.bekend_op)
+    koersen, j, laatste = [], 0, None
+    for dag, waarde in nav:
+        tijd = datetime(dag.year, dag.month, dag.day, WISDOMTREE_UUR, tzinfo=UTC)
+        while j < len(koersen_eurusd) and koersen_eurusd[j].bekend_op <= tijd:
+            laatste = koersen_eurusd[j]
+            j += 1
+        if laatste is None:
+            continue  # nog geen wisselkoers bekend
+        koersen.append(Koers(instrument, tijd, waarde / laatste.waarde))
+    return koersen
+
+
+WISDOMTREE_BESTANDEN = {
+    "goud": "physical-gold-JE00B1VS3770.xlsx",
+    "zilver": "physical-silver-JE00B1VS3333.xlsx",
+}
+
+
+def wisdomtree_dagkoersen(map_: str | Path, instrumenten: Iterable[str] = ("goud", "zilver")) -> list[Koers]:
+    """Goud en zilver in euro uit ``map_/wisdomtree``, omgerekend met ``map_/ecb/eurusd.csv``."""
+    map_ = Path(map_)
+    eurusd = ecb_reeks(map_ / "ecb" / "eurusd.csv", "eurusd")
+    koersen = []
+    for instrument in instrumenten:
+        _, nav = wisdomtree_nav(map_ / "wisdomtree" / WISDOMTREE_BESTANDEN[instrument])
+        koersen += in_euro(instrument, nav, eurusd)
+    return koersen
 
 
 # ---------------------------------------------------------------------- ophalen

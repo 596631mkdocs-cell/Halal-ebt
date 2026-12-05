@@ -1,10 +1,12 @@
 import json
+import zipfile
 from datetime import date, datetime
 
 import pytest
 
 from halal_ebt.kern import UTC
-from halal_ebt.laders import bekend_op, ecb_reeks, is_target_werkdag, kraken_api, kraken_archief, voeg_samen
+from halal_ebt.kern import Waarneming
+from halal_ebt.laders import in_euro, wisdomtree_nav, bekend_op, ecb_reeks, is_target_werkdag, kraken_api, kraken_archief, voeg_samen
 
 D1 = 1735689600  # 2025-01-01 00:00 UTC
 DAG = 86400
@@ -82,3 +84,48 @@ def test_ecb_csv(tmp_path):
     [w] = ecb_reeks(pad, "estr")
     assert (w.reeks, w.periode, w.waarde) == ("estr", "2024-12-24", 3.16)
     assert w.bekend_op == datetime(2024, 12, 27, 9, tzinfo=UTC)
+
+
+def _xlsx(pad, rijen):
+    """Een minimale xlsx zoals WisdomTree die maakt: tekst via sharedStrings, getallen als waarde."""
+    teksten, xml_rijen = [], []
+    for nr, rij in enumerate(rijen, 1):
+        cellen = []
+        for waarde in rij:
+            if isinstance(waarde, str):
+                teksten.append(waarde)
+                cellen.append(f'<c t="s"><v>{len(teksten) - 1}</v></c>')
+            else:
+                cellen.append(f"<c><v>{waarde}</v></c>")
+        xml_rijen.append(f'<row r="{nr}">{"".join(cellen)}</row>')
+    m = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    with zipfile.ZipFile(pad, "w") as z:
+        z.writestr("xl/sharedStrings.xml", f'<sst xmlns="{m}">' + "".join(f"<si><t>{t}</t></si>" for t in teksten) + "</sst>")
+        z.writestr("xl/worksheets/sheet1.xml", f'<worksheet xmlns="{m}"><sheetData>{"".join(xml_rijen)}</sheetData></worksheet>')
+    return pad
+
+
+def test_wisdomtree_export(tmp_path):
+    pad = _xlsx(tmp_path / "goud.xlsx", [["Disclaimer"], ["WisdomTree Physical Gold"], ["Date", "NAV"],
+                                         ["2024-01-02", 190.5], ["2024-01-03", 191.25]])
+    naam, reeks = wisdomtree_nav(pad)
+    assert naam == "WisdomTree Physical Gold"
+    assert reeks == [(date(2024, 1, 2), 190.5), (date(2024, 1, 3), 191.25)]
+
+
+def test_wisdomtree_weigert_datums_die_niet_oplopen(tmp_path):
+    pad = _xlsx(tmp_path / "x.xlsx", [["Date", "NAV"], ["2024-01-03", 1.0], ["2024-01-02", 1.0]])
+    with pytest.raises(ValueError):
+        wisdomtree_nav(pad)
+
+
+def test_in_euro_gebruikt_alleen_een_bekende_wisselkoers():
+    eurusd = [
+        Waarneming("eurusd", "2024-01-02", 1.10, datetime(2024, 1, 2, 16, tzinfo=UTC)),
+        Waarneming("eurusd", "2024-01-04", 1.25, datetime(2024, 1, 4, 16, tzinfo=UTC)),
+    ]
+    nav = [(date(2024, 1, 1), 100.0), (date(2024, 1, 2), 110.0), (date(2024, 1, 3), 110.0), (date(2024, 1, 4), 125.0)]
+    koersen = in_euro("goud", nav, eurusd)
+    assert [k.tijd.day for k in koersen] == [2, 3, 4]  # op 1 januari is er nog geen koers bekend
+    assert [round(k.slot, 6) for k in koersen] == [100.0, 100.0, 100.0]
+    assert koersen[0].tijd == datetime(2024, 1, 2, 22, tzinfo=UTC)
