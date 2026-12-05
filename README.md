@@ -82,6 +82,21 @@ Vastgelegd op 3 december 2026:
 
 De verwachting staat er ook in, en die is voor allebei laag.
 
+## Koersdata ophalen
+
+```
+PYTHONPATH=src python -m halal_ebt.laders haal data
+```
+
+Dat zet de ruwe data in `data/`, buiten git. Bitcoin en ether komen als dagkaarsen in euro
+uit het archief van Kraken (alleen de twee bestanden, met deelaanvragen, dus niet alle
+10 GB), aangevuld met de openbare API voor de dagen na het archief. De wisselkoers en de
+korte rente komen van de ECB. `laders.py` maakt er `Koers` en `Waarneming` van, met het
+moment waarop elke waarde echt bekend was; de regels daarvoor staan bovenaan dat bestand.
+
+Goud en zilver komen van WisdomTree. Die site weigert automatische aanvragen; de export
+moet met de hand uit een browser komen.
+
 ## De zes eisen
 
 Een regel is pas iets waard als hij alle zes de eisen uit zijn voorregistratie haalt.
