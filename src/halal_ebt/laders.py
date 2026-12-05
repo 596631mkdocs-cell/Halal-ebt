@@ -257,6 +257,42 @@ WISDOMTREE_BESTANDEN = {
 }
 
 
+# De groep voor eis 1 van H1: 17 grondstoffen van WisdomTree (Classic, synthetisch; alleen
+# als bewijs, nooit om te handelen). Bestanden in ``map_/wisdomtree/groep/<naam>.xlsx``.
+WISDOMTREE_GROEP = {
+    "aluminium": "WisdomTree Aluminium",
+    "koper": "WisdomTree Copper",
+    "nikkel": "WisdomTree Nickel",
+    "zink": "WisdomTree Zinc",
+    "aardgas": "WisdomTree Natural Gas",
+    "wti-olie": "WisdomTree WTI Crude Oil",
+    "benzine": "WisdomTree Gasoline",
+    "stookolie": "WisdomTree Heating Oil",
+    "tarwe": "WisdomTree Wheat",
+    "mais": "WisdomTree Corn",
+    "sojabonen": "WisdomTree Soybeans",
+    "sojaolie": "WisdomTree Soybean Oil",
+    "suiker": "WisdomTree Sugar",
+    "katoen": "WisdomTree Cotton",
+    "koffie": "WisdomTree Coffee",
+    "rundvee": "WisdomTree Live Cattle",
+    "varkens": "WisdomTree Lean Hogs",
+}
+
+
+def wisdomtree_groep(map_: str | Path, namen: Iterable[str] = tuple(WISDOMTREE_GROEP)) -> list[Koers]:
+    """De groep in euro. Weigert een bestand waarin een ander product staat dan de naam zegt."""
+    map_ = Path(map_)
+    eurusd = ecb_reeks(map_ / "ecb" / "eurusd.csv", "eurusd")
+    koersen = []
+    for naam in namen:
+        product, nav = wisdomtree_nav(map_ / "wisdomtree" / "groep" / f"{naam}.xlsx")
+        if product != WISDOMTREE_GROEP[naam]:
+            raise ValueError(f"{naam}.xlsx bevat {product!r}, verwacht {WISDOMTREE_GROEP[naam]!r}")
+        koersen += in_euro(naam, nav, eurusd)
+    return koersen
+
+
 def wisdomtree_dagkoersen(map_: str | Path, instrumenten: Iterable[str] = ("goud", "zilver")) -> list[Koers]:
     """Goud en zilver in euro uit ``map_/wisdomtree``, omgerekend met ``map_/ecb/eurusd.csv``."""
     map_ = Path(map_)
