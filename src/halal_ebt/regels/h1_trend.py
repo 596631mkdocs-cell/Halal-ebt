@@ -3,11 +3,13 @@
 De regel, zoals vastgelegd in ``logboek/voorregistraties/H1-trend-goud-zilver.md``:
 
     Op de laatste handelsdag van elke maand, na het slot: is het rendement over de
-    afgelopen twaalf maanden, min de rente over dezelfde periode, positief? Dan de
-    komende maand volledig belegd, anders volledig contant.
+    afgelopen twaalf maanden positief? Dan de komende maand volledig belegd, anders
+    volledig contant.
 
 Het signaal komt uit Moskowitz, Ooi en Pedersen (2012). Long of contant, zonder hefboom
-en zonder weging op volatiliteit, is onze vertaling.
+en zonder weging op volatiliteit, is onze vertaling. Het artikel trekt de rente af als
+wat een belegger met cash had kunnen verdienen. Contant geld levert bij ons niets op,
+dus de lat ligt op nul (wijziging van 5 december 2026, zie het logboek).
 """
 
 from __future__ import annotations
@@ -33,22 +35,17 @@ def _maanden_terug(maand: tuple[int, int], aantal: int) -> tuple[int, int]:
 class TrendPerMaand(Regel):
     """Bedoeld voor instrumenten die op werkdagen handelen, met één koers per dag.
 
-    ``rentereeks`` is de naam van een reeks waarnemingen met de korte rente in procent
-    per jaar, met een ``periode`` die begint met jaar en maand (``"2026-11"``). Zonder
-    rentereeks telt het kale rendement.
-
     Wanneer valt het besluit? Op de dag waarna de volgende werkdag in een nieuwe maand
     ligt. Is er op die dag geen koers, bijvoorbeeld door een feestdag, dan valt het
     besluit bij de eerste koers van de nieuwe maand, met het signaal van het maandeinde.
     """
 
-    def __init__(self, instrument: str, maanden: int = 12, rentereeks: str | None = None):
+    def __init__(self, instrument: str, maanden: int = 12):
         super().__init__()
         if maanden < 1:
             raise ValueError("maanden moet minstens 1 zijn")
         self.instrument = instrument
         self.maanden = maanden
-        self.rentereeks = rentereeks
         self._maandslot: dict[tuple[int, int], float] = {}
         self._beslist: tuple[int, int] | None = None
 
@@ -75,31 +72,11 @@ class TrendPerMaand(Regel):
         if toen not in self._maandslot:
             return Besluit(reden=f"te weinig geschiedenis voor {self.maanden} maanden terug")
         rendement = self._maandslot[doelmaand] / self._maandslot[toen] - 1.0
-        rente = self._rente(toen, doelmaand)
-        if rente is None:
-            return Besluit(reden="de rente over deze periode ontbreekt")
-        belegd = rendement - rente > 0
+        belegd = rendement > 0
         return Besluit(
             doel={self.instrument: 1.0 if belegd else 0.0},
             reden=(
                 f"{self.maanden} maanden tot en met {doelmaand[0]}-{doelmaand[1]:02d}: "
-                f"rendement {rendement:+.2%}, rente {rente:.2%}, dus {'belegd' if belegd else 'contant'}"
+                f"rendement {rendement:+.2%}, dus {'belegd' if belegd else 'contant'}"
             ),
         )
-
-    def _rente(self, toen: tuple[int, int], tot: tuple[int, int]) -> float | None:
-        """De rente over de periode na ``toen`` tot en met ``tot``, als deel (0,02 is 2 procent)."""
-        if self.rentereeks is None:
-            return 0.0
-        laatste: dict[str, float] = {}
-        for waarneming in self.waarnemingen:  # in volgorde van bekend worden: een herziening wint
-            if waarneming["reeks"] != self.rentereeks:
-                continue
-            periode = waarneming["periode"]
-            maand = (int(periode[0:4]), int(periode[5:7]))
-            if toen < maand <= tot:
-                laatste[periode] = waarneming["waarde"]
-        if not laatste:
-            return None
-        gemiddeld = sum(laatste.values()) / len(laatste)
-        return gemiddeld / 100.0 * self.maanden / 12.0

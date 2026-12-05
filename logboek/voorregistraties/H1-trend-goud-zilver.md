@@ -4,6 +4,12 @@ Vastgelegd op 3 december 2026 (UTC), voordat er koersdata is opgehaald. Er is no
 getest.
 Aanpassen kan alleen met een nieuwe regel in het logboek, en alleen vóór de eerste test.
 
+**Gewijzigd op 5 december 2026, vóór enige test en vóór er koersdata van goud of zilver
+was bekeken:** de lat van het signaal ligt op nul in plaats van op de korte eurorente.
+Het artikel trekt de risicovrije rente af als wat een belegger met cash had kunnen
+verdienen. In onze opzet levert contant geld niets op (regel 5), dus dat alternatief is
+nul. Op verzoek van Mohamed. Verder is niets veranderd.
+
 ## Bron
 
 Moskowitz, Ooi en Pedersen, "Time series momentum", Journal of Financial Economics 104
@@ -46,7 +52,7 @@ direct, want wij schalen niet op volatiliteit.
 | Long en short | Long of contant | Short is niet toegestaan |
 | 40 procent gedeeld door de volatiliteit | 100 of 0 procent | Geen hefboom. Bij de volatiliteit uit het artikel (goud 21,37 en zilver 31,11 procent) komt 40 procent neer op ongeveer 1,9 en 1,3 keer het kapitaal |
 | Futures in dollar | De prijs in euro | Je verdient en verliest in euro |
-| Overrendement van een future | Rendement in euro min de korte eurorente over dezelfde 12 maanden | Een future kost geen kapitaal, een ETC wel. Het artikel rekent de spotprijs ook na aftrek van de risicovrije rente |
+| Overrendement van een future | Het rendement in euro over 12 maanden, met de lat op nul | Het artikel trekt de risicovrije rente af als wat cash had opgeleverd. Bij ons levert contant geld niets op (regel 5), dus dat alternatief is nul |
 | Geen kosten | Alle kosten | Spread, wisselkosten en lopende kosten |
 | Handelen op het slot van het signaal | Handelen op de eerstvolgende handelsdag | Regel van de tijdmachine: beslissen op de laatste afgesloten koers, uitvoeren tegen de volgende |
 
@@ -61,9 +67,8 @@ Voor goud en voor zilver afzonderlijk:
    dan valt het besluit bij de eerste koers van de nieuwe maand, met het signaal van het
    maandeinde.
 2. Signaal: het slot van het maandeinde gedeeld door het slot van het maandeinde 12
-   maanden eerder, min 1. Daar gaat de korte eurorente over die 12 maanden af
-   (het gemiddelde van de gepubliceerde rente, zoals bekend op het beslismoment).
-   Ontbreekt het slot van 12 maanden eerder of de rente, dan is er die maand geen
+   maanden eerder, min 1. Er gaat geen rente af.
+   Ontbreekt het slot van 12 maanden eerder, dan is er die maand geen
    besluit en blijft de positie zoals ze was.
 3. Besluit: is de uitkomst groter dan nul, dan 100 procent in het metaal. Anders 0
    procent, dus alles contant.
@@ -104,8 +109,6 @@ criteria:
   een vast tijdstip per dag.
 - Eén bron per metaal, gekozen zonder naar resultaten te kijken.
 - Het tijdstip waarop elke koers bekend was, moet vaststaan.
-
-De rente: de korte eurorente van de ECB. De exacte reeks komt bij de data in het logboek.
 
 ## Kosten
 

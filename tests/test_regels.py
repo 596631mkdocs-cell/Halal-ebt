@@ -66,14 +66,6 @@ def _een_jaar(rentes=()):
     return koersen, list(rentes)
 
 
-def _rente(procent, bekend_op=None):
-    """De rente van elke maand van 2023, standaard gepubliceerd op de eerste van die maand."""
-    return [
-        Waarneming("rente", f"2023-{maand:02d}", procent, bekend_op or datetime(2023, maand, 1, 9, tzinfo=UTC))
-        for maand in range(1, 13)
-    ]
-
-
 def test_h1_kijkt_twaalf_maanden_terug():
     koersen, _ = _een_jaar()
     uitkomst = h1(koersen)
@@ -82,28 +74,18 @@ def test_h1_kijkt_twaalf_maanden_terug():
     assert eerder == ["te weinig geschiedenis voor 12 maanden terug"]
 
 
-@pytest.mark.parametrize("procent, gewicht", [(4.0, 0.0), (3.1, 0.0), (2.9, 1.0), (2.0, 1.0)])
-def test_h1_trekt_de_rente_over_dezelfde_twaalf_maanden_af(procent, gewicht):
-    koersen, rentes = _een_jaar(_rente(procent))
-    assert doelen(h1(koersen, rentes, rentereeks="rente")) == [("2023-12-29", gewicht)]
+def test_h1_de_lat_ligt_op_nul():
+    """Contant geld levert niets op: elk positief rendement over twaalf maanden is genoeg."""
+    dagen = werkdagen(date(2022, 12, 1), date(2024, 1, 5))
+    for eind, gewicht in ((100.01, 1.0), (100, 0.0), (99.99, 0.0)):
+        koersen = koersen_op(dagen, {date(2022, 12, 30): 100, date(2023, 12, 29): eind}, standaard=80)
+        assert doelen(h1(koersen)) == [("2023-12-29", gewicht)]
 
 
-def test_h1_gebruikt_de_rente_zoals_die_op_het_beslismoment_bekend_was():
-    te_laat = _rente(2.0, bekend_op=datetime(2024, 1, 3, 9, tzinfo=UTC))
-    koersen, rentes = _een_jaar(_rente(4.0) + te_laat)
-    assert doelen(h1(koersen, rentes, rentereeks="rente")) == [("2023-12-29", 0.0)]
-
-    op_tijd = _rente(2.0, bekend_op=datetime(2023, 12, 20, 9, tzinfo=UTC))
-    koersen, rentes = _een_jaar(_rente(4.0) + op_tijd)
-    assert doelen(h1(koersen, rentes, rentereeks="rente")) == [("2023-12-29", 1.0)]
-
-
-def test_h1_zonder_rentecijfers_geen_besluit():
+def test_h1_negeert_rentecijfers():
     koersen, _ = _een_jaar()
-    uitkomst = h1(koersen, rentereeks="rente")
-    assert doelen(uitkomst) == []
-    redenen = [stap["besluit"]["reden"] for stap in uitkomst.stappen if stap["nu"].startswith("2023-12-29")]
-    assert redenen == ["de rente over deze periode ontbreekt"]
+    rentes = [Waarneming("rente", "2023-06", 10.0, datetime(2023, 6, 1, 9, tzinfo=UTC))]
+    assert doelen(h1(koersen, rentes)) == [("2023-12-29", 1.0)]
 
 
 def test_h1_begint_midden_in_de_data_met_de_voorgeschiedenis():
