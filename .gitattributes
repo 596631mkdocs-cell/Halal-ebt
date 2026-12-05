@@ -1,0 +1,3 @@
+# De vingerafdrukken in het logboek gaan over de bytes van de voorregistraties.
+# Daarom overal dezelfde regeleinden, ook op Windows.
+* text=auto eol=lf

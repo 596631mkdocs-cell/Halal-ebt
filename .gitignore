@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+
+# Koersdata en de uitvoer van runs horen niet in de repository.
+# Het logboek en de voorregistraties wel.
+/data/
+/runs/
