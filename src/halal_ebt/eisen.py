@@ -160,7 +160,7 @@ H1 = Toetsplan(
         "de regel haalt geen 100 trades en moet daarom ook werken op een brede groep andere grondstoffen; "
         "dat oordeel komt apart in het logboek"
     ),
-    vooraf=("databron", "rente", "kosten", "eis 1"),
+    vooraf=("databron", "kosten", "eis 1"),
 )
 
 C1 = Toetsplan(
@@ -191,7 +191,7 @@ class Speelveld:
     sharia: ShariaBewaker | None = None
     uitvoerprijs: str = "open"
     startkapitaal: float = 1000.0
-    instellingen: dict = field(default_factory=dict)  # extra knoppen van de regel, zoals de rentereeks
+    instellingen: dict = field(default_factory=dict)  # extra knoppen van de regel
     verboden_paden: Sequence[str] = ()  # de mappen met data, die de regel niet mag openen
 
 

@@ -90,8 +90,8 @@ PYTHONPATH=src python -m halal_ebt.laders haal data
 
 Dat zet de ruwe data in `data/`, buiten git. Bitcoin en ether komen als dagkaarsen in euro
 uit het archief van Kraken (alleen de twee bestanden, met deelaanvragen, dus niet alle
-10 GB), aangevuld met de openbare API voor de dagen na het archief. De wisselkoers en de
-korte rente komen van de ECB. `laders.py` maakt er `Koers` en `Waarneming` van, met het
+10 GB), aangevuld met de openbare API voor de dagen na het archief. De wisselkoers (en,
+voor later, rentereeksen) komen van de ECB. `laders.py` maakt er `Koers` en `Waarneming` van, met het
 moment waarop elke waarde echt bekend was; de regels daarvoor staan bovenaan dat bestand.
 
 Goud en zilver komen van WisdomTree. Die site weigert automatische aanvragen; de export
@@ -142,7 +142,7 @@ Wat de toets afdwingt:
 - **De kluis gaat één keer open.** Pas als elk instrument een oordeel heeft, en alleen op
   dezelfde data en onder dezelfde omstandigheden als de ontwikkeltoets.
 - **Niets blijft tot na de test liggen.** Wat een voorregistratie belooft vast te leggen
-  vóór de eerste test, moet er dan ook staan. Voor H1 zijn dat de databron, de rentereeks,
+  vóór de eerste test, moet er dan ook staan. Voor H1 zijn dat de databron,
   de kosten en de invulling van eis 1; voor C1 de databron. Anders begint de toets niet.
 
 De voorregistraties laten een paar dingen open, zoals wat "per jaar" precies betekent en
