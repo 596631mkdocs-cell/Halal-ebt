@@ -68,3 +68,12 @@ CRYPTO_LIMIETORDERS_VOORLOPIG = Kostenmodel(
     "crypto met limietorders (voorlopig)",
     commissie=0.0015,  # samen 0,3 procent per retourtje
 )
+
+# H1, gekozen door Mohamed op 2026-12-05 en vastgelegd in het logboek: 0,1 procent spread
+# per retourtje plus 0,15 procent wisselkosten per order, voor als de ETC bij Trading 212
+# niet in euro noteert. De lopende kosten zitten al in de NAV van WisdomTree.
+H1_ETC_MET_WISSELKOSTEN = Kostenmodel(
+    "H1: ETC met spread en wisselkosten",
+    spread=0.001,
+    wisselkosten=0.0015,
+)

@@ -28,7 +28,7 @@ from typing import Sequence
 from .bewakers import ShariaBewaker
 from .kern import UTC, Koers, Waarneming, tijd_naar_tekst, vaste_json, vingerafdruk
 from .kluis import buiten_de_kluis, open_de_kluis
-from .kosten import CRYPTO_LIMIETORDERS_VOORLOPIG, GEEN_KOSTEN, Kostenmodel
+from .kosten import CRYPTO_LIMIETORDERS_VOORLOPIG, GEEN_KOSTEN, H1_ETC_MET_WISSELKOSTEN, Kostenmodel
 from .logboek import KluisAlOpen, Logboek
 from .maatstaven import totaalrendement, verschil
 from .tijdmachine import Uitkomst, speel
@@ -156,6 +156,7 @@ H1 = Toetsplan(
     vensters_nodig=6,
     drempel=2.39,
     min_trades=None,
+    kosten=H1_ETC_MET_WISSELKOSTEN,
     eis1_elders=(
         "de regel haalt geen 100 trades en moet daarom ook werken op een brede groep andere grondstoffen; "
         "dat oordeel komt apart in het logboek"
