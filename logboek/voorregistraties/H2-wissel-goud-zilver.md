@@ -22,9 +22,9 @@ de vraag of goud en zilver bij elkaar blijven.
 
 - Escribano en Granger (1998), "Investigating the relationship between gold and silver
   prices", Journal of Forecasting. Maanddata van 1971 tot 1990, met een controle op 1990
-  tot 1994. Zonder aparte behandeling van de zeepbel rond 1980 is de band "marginal", en
-  "the two markets are becoming separated". Voor zilver verdwijnt de voorspelwinst buiten
-  de steekproef.
+  tot 1994. Zonder hulpvariabelen voor losse perioden is de band "marginal", en "the two
+  markets are becoming separated". Voor zilver verdwijnt de voorspelwinst buiten de
+  steekproef.
   <https://e-archivo.uc3m.es/bitstream/10016/2558/2/investigating_escribano_JF_1998_ps.pdf>
 - Lucey en Tully (2005), IIIS Discussion Paper 55. Weekdata van 1978 tot 2002. Over de
   hele periode is de band "stable but weakening"; in losse vensters van een jaar is hij
@@ -32,8 +32,10 @@ de vraag of goud en zilver bij elkaar blijven.
 - Baur en Tran (2014), Empirical Economics 47, 1525-1541. Data van 1970 tot 2011. Er is
   een band en goud stuurt, maar de uitkomsten "are influenced by bubble-like episodes and
   financial crises". <https://ideas.repec.org/a/spr/empeco/v47y2014i4p1525-1541.html>
-- Pierdzioch, Risse en Rohloff (2015), Finance Research Letters 15, 133-137: "a
-  cointegration link did not exist during extended periods of time".
+- Pierdzioch, Risse en Rohloff (2015), "Cointegration of the prices of gold and silver:
+  RALS-based evidence and implications for a trading strategy", Finance Research Letters
+  15, 133-137: "a cointegration link did not exist during extended periods of time". Wat
+  ze over een handelsstrategie vonden, staat achter een betaalmuur.
   <https://ideas.repec.org/a/eee/finlet/v15y2015icp133-137.html>
 - Wahab, Cohn en Lashgari (1994), Journal of Futures Markets 14, 709-756. Dagdata van
   1982 tot 1992. Volgens artikelen die het aanhalen: "no profitable trading strategy can
@@ -184,8 +186,8 @@ Wie één eis mist, stopt. Niet bijschaven.
 ## Verwachting
 
 Laag. De wetenschappelijke bronnen vinden dat de band tussen goud en zilver komt en
-gaat, en de enige studie naar handelen op het verschil vond volgens wie haar aanhaalt
-geen winst. De praktijkbron meldt een hoger rendement vóór kosten, met grotere
+gaat. Wahab en anderen vonden volgens wie hen aanhaalt geen winstgevende strategie op
+het verschil. De praktijkbron meldt een hoger rendement vóór kosten, met grotere
 schommelingen en diepere dalen. Wij rekenen 0,4 procent per wissel en staan bij elke
 wissel twee dagen contant.
 
