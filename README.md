@@ -4,10 +4,11 @@ De testopstelling voor het handelssysteem: een tijdmachine die een strategie sta
 stap door het verleden laat lopen zonder dat ze de toekomst kan zien, en een logboek
 waarin elk idee vastligt voordat het getest wordt.
 
-**Stand van zaken.** Er is nog niets op echte koersen getest en er zit geen koersdata in
-deze repository. Wat er wel is: de tijdmachine, het bewijs dat ze niet vooruitkijkt, twee
-handelsregels die in het logboek zijn vastgelegd (H1 en C1), en de toets met de zes eisen
-waar die regels doorheen moeten.
+**Stand van zaken.** De tijdmachine, het bewijs dat ze niet vooruitkijkt, het logboek en
+de toets met de zes eisen staan. Twee handelsregels zijn in het logboek vastgelegd, H1 en
+C1. C1 is op 5 december 2026 op echte koersen getoetst en gezakt, voor bitcoin en voor
+ether (eis 2, 3 en 5). H1 wacht op zijn eerste toets. Er zit geen koersdata in deze
+repository.
 
 ## Snel beginnen
 
@@ -15,7 +16,7 @@ Je hebt Python 3.11 of nieuwer nodig. De kern gebruikt alleen wat bij Python zit
 
 ```
 python -m pip install -e ".[dev]"
-python -m pytest                         # de tests, ongeveer een halve minuut
+python -m pytest                         # de tests, ongeveer 40 seconden
 python -m halal_ebt.zelftest             # de test van de test, ongeveer een minuut
 python -m halal_ebt.logboek controleer   # klopt het logboek nog?
 ```
@@ -104,7 +105,7 @@ Een regel is pas iets waard als hij alle zes de eisen uit zijn voorregistratie h
 
 | Eis | Wat | Stap |
 | --- | --- | --- |
-| 1 | Minstens 100 trades. Een trage regel moet in plaats daarvan ook werken op een brede groep andere markten. | Ontwikkeltoets. Voor H1 een apart oordeel in het logboek. |
+| 1 | Minstens 100 trades. Een trage regel moet in plaats daarvan ook werken op een brede groep andere markten. | Ontwikkeltoets. Voor H1 de groepstoets, daarna. |
 | 2 | In de meeste vensters beter dan vasthouden. | Ontwikkeltoets |
 | 3 | Ook bij dubbele kosten een voorsprong. | Ontwikkeltoets |
 | 4 | Plateau: de buurvarianten hebben ook een voorsprong. | Ontwikkeltoets, na de hoofdvariant |
@@ -149,6 +150,143 @@ De voorregistraties laten een paar dingen open, zoals wat "per jaar" precies bet
 wat er verdubbelt bij dubbele kosten. Hoe die zijn ingevuld, staat in `UITWERKING` in
 `eisen.py` en als notitie in het logboek, van vóór de eerste test. Een test bewaakt dat de
 code en die notitie gelijk blijven.
+
+## Eis 1 voor een trage regel: de groepstoets
+
+H1 beslist één keer per maand en haalt op goud en zilver geen 100 trades. Zijn
+voorregistratie vraagt daarom iets anders: de regel moet ook werken op een brede groep
+andere grondstoffen. `groepstoets` beoordeelt dat. Wat "werken" daar betekent, staat woord
+voor woord in `GROEPSMAAT` in `eisen.py`. Die tekst gaat samen met de groep en de bron het
+logboek in vóór de eerste test (`groepskeuze`) en ligt daarna vast.
+
+De toets heeft twee onderdelen:
+
+- **a. Genoeg trades.** De runs van de regel op de groep leveren samen minstens 100
+  uitgevoerde orders op.
+- **b. De richting.** De regel was op de echte koersen duidelijk vaker op de goede dagen
+  belegd dan het toeval oplevert.
+
+**Waarom niet gewoon: beter dan vasthouden?** In een dalende markt wint elke regel die een
+deel van de tijd contant staat, ook een regel die niets weet. Een trendvolger staat in een
+dalende markt vaak contant, dus zijn voorsprong op vasthouden bewijst daar niets. In de
+kunstmatige markten van de ijking hieronder valt niets te voorspellen, en toch haalt lang
+of kort gaan op het trendsignaal er een Sharpe tot 0,34 per instrument, alleen doordat de
+markt een richting heeft. Dat is het punt van Huang, Li, Wang en Zhou (2020); Aronson
+(2007) noemt het positievoorkeur.
+
+**De score** telt daarom alleen wanneer de regel belegd was, niet hoe vaak. Per instrument
+en per dag: het rendement van de regel, min het rendement van het instrument maal het deel
+van de tijd dat de regel gemiddeld belegd was. Wie altijd voor de helft belegd is, scoort
+nul, hoe de markt ook loopt. Het gemiddelde van dat verschil wordt gedeeld door de
+beweeglijkheid van het instrument, zodat een wild instrument niet zwaarder telt, en
+daarna gemiddeld over de groep.
+
+**Kop of munt** laat zien wat het toeval oplevert. Voor elke dag van de ontwikkelperiode
+beslist een worp of de koersbeweging van die dag gespiegeld wordt rond de gemiddelde
+beweging van het instrument: een dag die 1 procent boven het gemiddelde lag, komt er 1
+procent onder. De worp geldt voor alle instrumenten tegelijk. Zo houdt elke toevalsversie
+de grootte van de bewegingen, de onrustige en de rustige tijden, de samenhang tussen de
+instrumenten en in doorsnee de richting van de echte koersen. Alleen of een dag mee- of
+tegenviel, is toeval geworden. De regel speelt op 199 van zulke versies. Onderdeel b is
+gehaald als hooguit 9 daarvan minstens zo hoog scoren als de echte koersen. Dat is
+eenzijdig 5 procent.
+
+```python
+from halal_ebt.bewakers import ShariaBewaker
+from halal_ebt.eisen import H1, Speelveld, groepskeuze, groepstoets, ontwikkeltoets
+from halal_ebt.logboek import Logboek
+
+if __name__ == "__main__":
+    logboek = Logboek("logboek/logboek.jsonl")
+    # groep: de namen van de andere grondstoffen. bron: waar hun koersen vandaan komen.
+    # Vastleggen kan alleen vóór de eerste test van H1.
+    logboek.leg_vast("H1", "eis 1", groepskeuze(H1, groep, bron))
+
+    omstandigheden = dict(kosten=H1.kosten, uitvoerprijs="slot")
+    bewaker = ShariaBewaker({"goud", "zilver"}, afwikkel_koersen=2)
+    veld = Speelveld(koersen, sharia=bewaker, **omstandigheden)
+    for metaal in H1.instrumenten:
+        print(ontwikkeltoets(H1, metaal, veld, logboek, logmap="runs").als_tekst())
+
+    # Dezelfde omstandigheden; alleen laat de bewaker nu de groep toe in plaats van goud en zilver.
+    bewaker = ShariaBewaker(set(groep), afwikkel_koersen=2)
+    groepsveld = Speelveld(groepskoersen, sharia=bewaker, **omstandigheden)
+    print(groepstoets(H1, groepsveld, logboek, logmap="runs").als_tekst())
+```
+
+Wat de groepstoets afdwingt:
+
+- **Eerst de eigen instrumenten.** De groepstoets begint pas als de ontwikkeltoets voor
+  elk eigen instrument af is, en alleen als minstens één daarvan verder alles haalde. Wie
+  daar al zakte, heeft de groep niet meer nodig.
+- **Dezelfde omstandigheden.** Kosten, uitvoerprijs, startkapitaal, afwikkeling en
+  instellingen zijn die van de ontwikkeltoets. Alleen de lijst met toegestane instrumenten
+  verschilt: de groep is bewijs, er wordt niet in gehandeld. Ook hier doet alleen data van
+  vóór de kluis mee.
+- **Eén uitkomst.** De toets wordt aangemeld vóór ze draait, en haar uitkomst komt als
+  oordeel over eis 1 in het logboek. Opnieuw draaien kan alleen na een run zonder
+  uitkomst, met de reden erbij, en dan halveert de 5 procent: bij twee aanmeldingen mogen
+  hooguit 4 van de 199 toevalsversies minstens zo goed zijn.
+- **Toevalsversies die te vertrouwen zijn.** De 199 beurten spelen in het proces van de
+  toets zelf, want ruim 3.000 runs in een apart proces duren te lang. Vóór en na die
+  beurten speelt de regel daar ook de echte koersen na. Dat moet precies het verloop van
+  de echte run geven, anders krijgt de poging geen uitkomst. Een regel die tussen runs
+  iets onthoudt, valt zo door de mand.
+
+Op een groep als die van H1 (17 instrumenten, 11 jaar) duurt de groepstoets ongeveer tien
+minuten op één kern. Breek haar niet af: een herhaling kost de helft van de 5 procent.
+
+### Klopt de 5 procent?
+
+Een toets die belooft dat een regel zonder kennis hooguit 1 op de 20 keer slaagt, moet dat
+waarmaken. `onderzoek/ijking_groepstoets.py` rekent het na op kunstmatige markten waarvan
+we het antwoord kennen, in de vorm van H1: 17 instrumenten, 11 jaar, 199 toevalsversies,
+1.000 markten per geval. Het script is een snelle nabootsing van de regel en niet de code
+van de toets zelf, en het heeft numpy nodig.
+
+```
+python -m pip install numpy
+python onderzoek/ijking_groepstoets.py    # ongeveer een kwartier op vier kernen
+```
+
+Hoe vaak slaagt de toets als er niets te voorspellen valt? Dat hoort rond de 5 procent te
+liggen. "Niets te voorspellen" kan twee dingen betekenen. In de gebruikelijke lezing is
+het verwachte rendement elke dag gelijk. In de andere is het verwachte logrendement elke
+dag gelijk; het verwachte rendement is dan iets hoger in onrustige tijden.
+
+| Markt waarin niets te voorspellen valt | Gebruikelijke lezing | Andere lezing |
+| --- | --- | --- |
+| Zuivere ruis | 3,7% | 5,6% |
+| Dalend, samenhang tussen de instrumenten | 5,4% | 4,4% |
+| Dalend, wisselende beweeglijkheid | 4,9% | 6,6% |
+| Stijgend, wisselende beweeglijkheid | 5,4% | 4,9% |
+| Dalend, zeer hardnekkige beweeglijkheid | 4,4% | 5,7% |
+| Stijgend, zeer hardnekkige beweeglijkheid | 5,2% | 5,3% |
+| Dalend, scheef omlaag, onrust na dalingen | 3,4% | 1,3% |
+| Stijgend, scheef omlaag, onrust na dalingen | 5,3% | 2,2% |
+| Dalend, scheef omhoog, onrust na stijgingen | 3,9% | 10,1% |
+| Stijgend, scheef omhoog, onrust na stijgingen | 5,3% | 7,5% |
+
+Op elk getal zit ongeveer 0,7 procentpunt ruis. In de gebruikelijke lezing komt de toets
+uit op 3,4 tot 5,4 procent: nergens duidelijk te vaak, in een paar markten wat te streng.
+In de andere lezing klopt ze zolang de onrust niet van de richting afhangt (4,4 tot 6,6
+procent). Volgt onrust vooral op stijgingen, dan slaagt een regel die niets weet daar in
+7,5 tot 10,1 procent van de gevallen. Volgt ze vooral op dalingen, dan in 1,3 tot 2,2
+procent.
+
+De eerste versie van de toets hield hier geen stand en is daarom afgevallen. Ze zette de
+dagen in een toevallige volgorde en nam het hele rendement van de regel als score. Bij
+wisselende beweeglijkheid slaagde een regel die niets wist daar te vaak. Narekenen kan
+met `python onderzoek/ijking_groepstoets.py 1000 schudden totaal`.
+
+Hoe vaak slaagt de toets als er wel een trend in zit? De sterkte is de Sharpe die lang of
+kort gaan op het signaal van 12 maanden per instrument haalt, vóór kosten en gemeten in
+een markt zonder richting.
+
+| Ingebouwde trend | De toets slaagt |
+| --- | --- |
+| Sharpe 0,30 per instrument | 79,6% |
+| Sharpe 0,15 per instrument | 31,5% |
 
 ## Een strategie schrijven en afspelen
 
@@ -221,16 +359,21 @@ oordeel van de bewakers en de vingerafdruk van alles wat de strategie tot dan to
   iemand het logboek in zijn geheel heeft herschreven.
 - **De toets op toeval** gaat ervan uit dat het verschil met vasthouden van dag tot dag
   niet samenhangt. Dat is een benadering.
-- **Eis 1 voor een trage regel.** H1 haalt geen 100 trades. Of de regel ook werkt op een
-  brede groep andere grondstoffen, beoordeelt deze code niet. Dat oordeel komt apart in het
-  logboek (`leg_oordeel_vast`), en tot dan blijft de kluis van H1 dicht.
+- **De groepstoets is streng, maar niet scherp.** Bij een bescheiden trendeffect slaagt ze
+  in de ijking maar in ongeveer 3 op de 10 gevallen. Slagen zegt dus veel en zakken
+  weinig: een regel kan op de groep zakken terwijl het effect er in het klein wel is. Meer
+  instrumenten of meer jaren zouden haar scherper maken, en die zijn er voor H1 niet.
+- **De aanname achter kop of munt.** Als er niets te voorspellen valt, is een dag boven
+  het gemiddelde even waarschijnlijk als een dag die er evenveel onder blijft. In de
+  gebruikelijke lezing van "niets te voorspellen" blijft de toets in de ijking dicht bij
+  de 5 procent. In de andere lezing niet overal: waar onrust vooral op stijgingen volgt,
+  loopt de kans op een toevalstreffer op tot ongeveer 10 procent.
 - **De kosten** zijn schattingen tot er gemeten waarden zijn.
 
 ## Wat er nog niet is
 
-- Koersdata en de code die ze ophaalt. De bron voor goud en zilver ligt nog niet vast.
-- De invulling van eis 1 voor H1: welke andere grondstoffen, uit welke bron, en wat daar
-  als werken telt.
+- De groep voor eis 1 van H1 staat nog niet in het logboek (`groepskeuze`). Tot dan begint
+  de toets van H1 niet.
 - De handelaar op gevoel (spoor A) en de puntentelling van het duel.
 - Grenzen op dagverlies en terugval, en wachten tot de opbrengst van een verkoop is
   afgewikkeld voordat ze in een ander instrument gaat.
@@ -245,15 +388,18 @@ src/halal_ebt/
   werker.py        het proces van de strategie, met de struikeldraad
   bewakers.py      de sharia-bewaker en de risicobewaker
   kosten.py        het kostenmodel, ook voor de toets met dubbele kosten
-  eisen.py         de zes eisen als één toets: de ontwikkelperiode en de kluis
+  eisen.py         de zes eisen als één toets: de ontwikkelperiode, de groepstoets en de kluis
   husseltest.py    bewijst dat er niets vooruitkijkt
   proeflekken.py   expres ingebouwde lekken en ontsnappingspogingen
   kunstdata.py     kunstmatige koersen, met en zonder patroon
   maatstaven.py    rendement, terugval en het verschil met vasthouden en met toeval
   logboek.py       het logboek
+  laders.py        van ruwe bestanden naar koersen, met het moment waarop ze bekend werden
+  toets.py         de toets op echte koersen draaien, vanaf de opdrachtregel
   kluis.py         de kluisjaren en de ene eindtoets
   zelftest.py      de test van de test
   regels/          H1, C1 en de twee tegenstanders
 logboek/           het logboek en de voorregistraties
+onderzoek/         de ijking van de groepstoets op kunstmatige markten
 tests/             de tests
 ```

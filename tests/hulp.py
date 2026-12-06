@@ -145,3 +145,46 @@ class StartEenProgramma:
     def beslis(self, zicht: dict) -> Besluit:
         subprocess.run(["true"], check=False)
         return Besluit()
+
+
+class Meeloper:
+    """Belegd zolang het laatste slot hoger is dan dat van ``dagen`` koersen eerder.
+
+    Een snelle trendvolger met de knoppen van een echte regel, voor tests die veel
+    trades in weinig koersen nodig hebben.
+    """
+
+    def __init__(self, instrument: str, dagen: int = 2):
+        if dagen < 1:
+            raise ValueError("dagen moet minstens 1 zijn")
+        self.instrument = instrument
+        self.dagen = dagen
+        self._sloten: list[float] = []
+
+    def beslis(self, zicht: dict) -> Besluit:
+        nieuwe = zicht["koersen"].get(self.instrument)
+        if not nieuwe:
+            return Besluit()
+        self._sloten.extend(koers["slot"] for koers in nieuwe)
+        if len(self._sloten) <= self.dagen:
+            return Besluit()
+        belegd = self._sloten[-1] > self._sloten[-1 - self.dagen]
+        return Besluit(doel={self.instrument: 1.0 if belegd else 0.0})
+
+
+_GESPEELD = [0]  # telt over alle runs in dit proces heen: precies wat een regel niet mag doen
+
+
+class OnthoudtTussenRuns(Meeloper):
+    """Een meeloper met een lek: na ``LEK_NA`` keer opstarten in hetzelfde proces blijft hij voortaan contant."""
+
+    LEK_NA = 2
+
+    def __init__(self, instrument: str, dagen: int = 2):
+        super().__init__(instrument, dagen)
+        _GESPEELD[0] += 1
+        self._lek = _GESPEELD[0] > self.LEK_NA
+
+    def beslis(self, zicht: dict) -> Besluit:
+        besluit = super().beslis(zicht)
+        return Besluit() if self._lek else besluit
