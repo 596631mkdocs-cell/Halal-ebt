@@ -274,11 +274,6 @@ procent). Volgt onrust vooral op stijgingen, dan slaagt een regel die niets weet
 7,5 tot 10,1 procent van de gevallen. Volgt ze vooral op dalingen, dan in 1,3 tot 2,2
 procent.
 
-De eerste versie van de toets hield hier geen stand en is daarom afgevallen. Ze zette de
-dagen in een toevallige volgorde en nam het hele rendement van de regel als score. Bij
-wisselende beweeglijkheid slaagde een regel die niets wist daar te vaak. Narekenen kan
-met `python onderzoek/ijking_groepstoets.py 1000 schudden totaal`.
-
 Hoe vaak slaagt de toets als er wel een trend in zit? De sterkte is de Sharpe die lang of
 kort gaan op het signaal van 12 maanden per instrument haalt, vóór kosten en gemeten in
 een markt zonder richting.
@@ -287,6 +282,26 @@ een markt zonder richting.
 | --- | --- |
 | Sharpe 0,30 per instrument | 79,6% |
 | Sharpe 0,15 per instrument | 31,5% |
+
+De eerste versie van de toets hield geen stand en is daarom afgevallen. Ze zette de dagen
+in een toevallige volgorde (schudden) en nam het hele rendement van de regel als score.
+Hieronder staan de drie opzetten naast elkaar: hoe vaak een regel die niets weet slaagt in
+de tien markten van de eerste tabel, van de laagste tot de hoogste, en hoe vaak de toets
+slaagt met een ingebouwde trend.
+
+| Opzet | Niets, gebruikelijke lezing | Niets, andere lezing | Sharpe 0,30 | Sharpe 0,15 |
+| --- | --- | --- | --- | --- |
+| Schudden, hele rendement | 4,2 tot 13,0% | 2,3 tot 16,0% | 76,4% | 30,1% |
+| Schudden, score van nu | 5,3 tot 6,9% | 2,6 tot 12,7% | 79,3% | 33,2% |
+| Kop of munt, score van nu | 3,4 tot 5,4% | 1,3 tot 10,1% | 79,6% | 31,5% |
+
+De score van nu doet het meeste werk: bij zeer hardnekkige beweeglijkheid slaagt een regel
+die niets weet in de gebruikelijke lezing dan in 5,8 en 6,9 procent van de gevallen, in
+plaats van 10,1 en 13,0. Met schudden blijft dat in alle tien de markten boven de 5
+procent, gemiddeld 5,9. Kop of munt brengt het gemiddelde op 4,7. Aan scherpte kost dat
+niets aantoonbaars: op de getallen bij een trend zit ongeveer 1,5 procentpunt ruis.
+Narekenen kan met `python onderzoek/ijking_groepstoets.py 1000 schudden totaal` en
+`python onderzoek/ijking_groepstoets.py 1000 schudden tijdkeuze`.
 
 ## Een strategie schrijven en afspelen
 
