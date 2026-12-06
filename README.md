@@ -9,10 +9,9 @@ de toets met de zes eisen staan. Twee handelsregels zijn in het logboek vastgele
 C1. C1 is op 5 december 2026 op echte koersen getoetst en gezakt, voor bitcoin en voor
 ether (eis 2, 3 en 5). H1 is op 6 december 2026 getoetst en gezakt, voor goud en voor
 zilver (eis 2, 3 en 5); de groepstoets voor eis 1 is daardoor niet gedraaid. Beide regels
-zijn daarmee weerlegd en hun kluis blijft dicht. Een derde regel, H2, staat klaar als
-concept: wisselen tussen goud en zilver op hun verhouding. Zijn voorregistratie is
-geschreven maar nog niet vastgelegd, en er is niets mee getest. Er zit geen koersdata in
-deze repository.
+zijn daarmee weerlegd en hun kluis blijft dicht. Een derde regel, H2, is op 6 december
+2026 vastgelegd: wisselen tussen goud en zilver op hun verhouding. Er is nog niets mee
+getest. Er zit geen koersdata in deze repository.
 
 Opnieuw draaien kan niet: elke poging staat met haar uitkomst in het logboek. Wie de data
 zelf wil ophalen: `python -m halal_ebt.laders haal data` (Kraken en ECB); de exports van
@@ -91,7 +90,7 @@ Vastgelegd op 3 december 2026:
 
 De verwachting staat er ook in, en die is voor allebei laag.
 
-Als concept, nog niet vastgelegd en nog niet getest:
+Vastgelegd op 6 december 2026:
 
 - [H2](logboek/voorregistraties/H2-wissel-goud-zilver.md): wisselen tussen goud en zilver
   op hun verhouding, naar een regel van CXO Advisory. De wetenschappelijke literatuur
@@ -190,7 +189,7 @@ als één naam: `"goud/zilver"`. Voor de toets verandert er dan dit:
   is, blijft de kluis dicht.
 
 ```bash
-PYTHONPATH=src python -m halal_ebt.toets H2 data    # pas na het vastleggen van H2
+PYTHONPATH=src python -m halal_ebt.toets H2 data
 ```
 
 ## Eis 1 voor een trage regel: de groepstoets
