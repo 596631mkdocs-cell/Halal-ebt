@@ -12,6 +12,10 @@ Een trage regel, zoals H1, haalt geen 100 trades. Voor zo'n regel beoordeelt
 ``groepstoets`` eis 1: werkt hij ook op een brede groep andere instrumenten? De groep en
 de maat liggen vast vóór de eerste test, met ``groepskeuze``.
 
+Een regel die tussen twee instrumenten wisselt, zoals H2, speelt op een paar. Dat staat
+in het plan als één naam, ``"eerste/tweede"``. De regel speelt dan in een wereld met
+allebei, en de maat is het eerste vasthouden: bij ``"goud/zilver"`` is dat goud.
+
 Wie één eis mist, stopt. Een poging met een uitkomst is definitief: wie dezelfde toets
 nog eens vraagt, krijgt de uitkomst uit het logboek terug en geen nieuwe run.
 
@@ -32,7 +36,7 @@ from statistics import NormalDist, fmean, stdev
 from typing import Sequence
 
 from .bewakers import ShariaBewaker
-from .kern import UTC, Koers, Waarneming, tijd_naar_tekst, vaste_json, vingerafdruk
+from .kern import UTC, Koers, Waarneming, leden, tijd_naar_tekst, vaste_json, vingerafdruk
 from .kluis import buiten_de_kluis, open_de_kluis
 from .kosten import CRYPTO_LIMIETORDERS_VOORLOPIG, GEEN_KOSTEN, H1_ETC_MET_WISSELKOSTEN, Kostenmodel
 from .logboek import KluisAlOpen, Logboek
@@ -163,7 +167,7 @@ class Toetsplan:
     knop: str  # de instelling waarin de varianten verschillen
     hoofdvariant: int
     plateau: tuple[int, ...]
-    instrumenten: tuple[str, ...]
+    instrumenten: tuple[str, ...]  # elk krijgt een eigen oordeel; een paar is "eerste/tweede"
     ontwikkeling: tuple[int, int]  # eerste en laatste jaar
     kluis: tuple[int, int]
     vensterjaren: int
@@ -173,6 +177,7 @@ class Toetsplan:
     eis1_elders: str = ""  # hoe eis 1 dan wel beoordeeld wordt
     kosten: Kostenmodel | None = None  # als de voorregistratie de kosten vastlegt
     vooraf: tuple[str, ...] = ()  # keuzes die vóór de eerste test in het logboek moeten staan
+    losse_vensters: int = 0  # eis 2: zoveel van de gewonnen vensters mogen elkaar niet overlappen
 
     def __post_init__(self):
         if self.hoofdvariant in self.plateau or len(set(self.plateau)) != len(self.plateau):
@@ -183,8 +188,13 @@ class Toetsplan:
             raise ValueError("een periode eindigt niet vóór haar begin")
         if self.kluis[0] != self.ontwikkeling[1] + 1:
             raise ValueError("de kluis begint in het jaar na de ontwikkelperiode")
+        for instrument in self.instrumenten:
+            leden(instrument)  # weigert een naam die geen instrument en geen paar is
         if not 1 <= self.vensters_nodig <= len(self.vensters()):
             raise ValueError("vensters_nodig past niet bij het aantal vensters")
+        passen = (self.ontwikkeling[1] - self.ontwikkeling[0] + 1) // self.vensterjaren
+        if not 0 <= self.losse_vensters <= min(self.vensters_nodig, passen):
+            raise ValueError("losse_vensters past niet bij het aantal vensters")
         if self.min_trades is None and not self.eis1_elders:
             raise ValueError("zonder min_trades moet vaststaan hoe eis 1 wel beoordeeld wordt")
 
@@ -226,6 +236,29 @@ H1 = Toetsplan(
         "dat oordeel komt apart in het logboek"
     ),
     vooraf=("databron", "kosten", "eis 1"),
+)
+
+H2 = Toetsplan(
+    hypothese="H2",
+    regel="halal_ebt.regels.h2_verhouding:WisselOpVerhouding",
+    knop="maanden",
+    hoofdvariant=12,
+    plateau=(9, 15),
+    instrumenten=("goud/zilver",),
+    ontwikkeling=(2012, 2022),
+    kluis=(2023, 2026),
+    vensterjaren=3,
+    vensters_nodig=6,
+    losse_vensters=3,
+    drempel=2.13,
+    min_trades=None,
+    kosten=H1_ETC_MET_WISSELKOSTEN,  # dezelfde twee ETC's bij dezelfde broker als H1
+    eis1_elders=(
+        "de regel moet ook werken op een brede groep andere paren, hoeveel trades hij zelf ook haalt. Die "
+        "groepstoets voor paren wordt gebouwd, geijkt en vastgelegd voordat ze draait, en alleen als de regel de "
+        "rest van de ontwikkeltoets haalt"
+    ),
+    vooraf=("databron", "kosten"),
 )
 
 C1 = Toetsplan(
@@ -344,6 +377,37 @@ def _dagrendementen(verloop: Sequence[Stand]) -> list[float]:
 
 def _dag(tijd: datetime) -> date:
     return tijd.astimezone(UTC).date()
+
+
+def _losse_vensters(vensters: Sequence[Sequence[int]]) -> int:
+    """Het grootste aantal vensters uit de lijst dat elkaar niet overlapt.
+
+    Een venster is (eerste jaar, laatste jaar). Kies steeds het venster dat het eerst
+    afloopt en dat na het vorige gekozen venster begint: dat geeft het grootste aantal.
+    """
+    aantal, vrij_vanaf = 0, None
+    for eerste, laatste in sorted(vensters, key=lambda venster: (venster[1], venster[0])):
+        if vrij_vanaf is None or eerste >= vrij_vanaf:
+            aantal, vrij_vanaf = aantal + 1, laatste + 1
+    return aantal
+
+
+def _deel_van_de_tijd_in(uitkomst: Uitkomst) -> dict[str, float]:
+    """Per instrument het deel van de stappen waarop de run het in bezit had."""
+    stuks: dict[str, float] = {}
+    tellers: dict[str, int] = {}
+    wijzer, rij = 0, sorted(uitkomst.uitvoeringen, key=lambda uitvoering: uitvoering.tijd)
+    for stand in uitkomst.verloop:
+        while wijzer < len(rij) and rij[wijzer].tijd <= stand.tijd:
+            uitvoering = rij[wijzer]
+            rest = stuks.get(uitvoering.instrument, 0.0) + uitvoering.stuks
+            # Een verkoop van alles laat door afronding soms een stofje staan.
+            stuks[uitvoering.instrument] = 0.0 if abs(rest) <= 1e-9 * abs(uitvoering.stuks) else rest
+            wijzer += 1
+        for instrument, aantal in stuks.items():
+            if aantal > 0:
+                tellers[instrument] = tellers.get(instrument, 0) + 1
+    return {instrument: tellers[instrument] / len(uitkomst.verloop) for instrument in sorted(tellers)}
 
 
 def _beweeglijkheid(koersen: Sequence[Koers], begin: datetime, eind: datetime) -> float:
@@ -499,7 +563,7 @@ def _dekking(koersen: Sequence[Koers], begin: datetime, eind: datetime) -> tuple
 def _omstandigheden(veld: Speelveld) -> dict:
     """Alles behalve de data waaronder een toets draait. Moet tussen de stappen van een toets gelijk blijven."""
     toegestaan = None if veld.sharia is None else veld.sharia.toegestaan
-    return {
+    gegeven = {
         "kosten": asdict(veld.kosten),
         "uitvoerprijs": veld.uitvoerprijs,
         "startkapitaal": float(veld.startkapitaal),
@@ -507,6 +571,10 @@ def _omstandigheden(veld: Speelveld) -> dict:
         "toegestaan": None if toegestaan is None else sorted(toegestaan),
         "instellingen": dict(veld.instellingen),
     }
+    # Alleen als het aan staat: zo blijven de omstandigheden van eerdere uitkomsten in het logboek gelijk.
+    if veld.sharia is not None and veld.sharia.opbrengst_afwachten:
+        gegeven["opbrengst_afwachten"] = True
+    return gegeven
 
 
 @dataclass(frozen=True)
@@ -515,6 +583,7 @@ class _Meting:
 
     regel: Uitkomst
     vast: Uitkomst
+    paar: bool = False  # de regel wisselt tussen twee instrumenten
 
     @property
     def jaren(self) -> float:
@@ -523,7 +592,9 @@ class _Meting:
 
     def cijfers(self) -> dict:
         rendement, vasthouden = totaalrendement(self.regel.verloop), totaalrendement(self.vast.verloop)
+        extra = {"deel_van_de_tijd_in": _deel_van_de_tijd_in(self.regel)} if self.paar else {}
         return {
+            **extra,
             "eerste": tijd_naar_tekst(self.regel.verloop[0].tijd),
             "laatste": tijd_naar_tekst(self.regel.verloop[-1].tijd),
             "rendement": rendement,
@@ -538,10 +609,16 @@ class _Meting:
 
 
 class _Opstelling:
-    """Alles wat nodig is om één instrument van één plan te laten spelen."""
+    """Alles wat nodig is om één instrument van één plan te laten spelen.
+
+    Is het instrument een paar, dan zijn ``koersen`` die van allebei en is de maat het
+    eerste van de twee vasthouden.
+    """
 
     def __init__(self, plan, instrument, veld, koersen, waarnemingen, *, apart_proces, logmap):
         self.plan, self.instrument, self.veld = plan, instrument, veld
+        self.leden = leden(instrument)
+        self.maatstaf = self.leden[0]
         self.koersen, self.waarnemingen = list(koersen), list(waarnemingen)
         self.apart_proces = apart_proces
         self.logmap = None if logmap is None else Path(logmap)
@@ -568,19 +645,26 @@ class _Opstelling:
         ``eind_mag_ontbreken`` aan staat.
         """
         toegestaan = None if self.veld.sharia is None else self.veld.sharia.toegestaan
-        if toegestaan is not None and self.instrument not in toegestaan:
-            raise ToetsGeweigerd(
-                f"de bewaker van dit speelveld laat {self.instrument} niet toe: de regel zou geen order kunnen plaatsen"
-            )
+        for naam in self.leden:
+            if toegestaan is not None and naam not in toegestaan:
+                raise ToetsGeweigerd(
+                    f"de bewaker van dit speelveld laat {naam} niet toe: de regel zou geen order kunnen plaatsen"
+                )
+        if len(self.leden) > 1 and self.veld.sharia is not None and self.veld.sharia.afwikkel_koersen:
+            if not self.veld.sharia.opbrengst_afwachten:
+                raise ToetsGeweigerd(
+                    f"{self.instrument} is een paar: met wachten op afwikkeling hoort de bewaker ook op de "
+                    "opbrengst van een verkoop te wachten (opbrengst_afwachten), anders koopt de regel het ene "
+                    "met geld van het andere dat er nog niet is"
+                )
         ingekort = False
         for begin, eind in perioden:
-            gat = _dekking(self.koersen, begin, eind)
-            if gat is not None and gat[0] == "eind" and eind_mag_ontbreken:
-                ingekort = True
-            elif gat is not None:
-                raise ToetsGeweigerd(
-                    f"de data van {self.instrument} dekt {begin:%Y-%m-%d} tot {eind:%Y-%m-%d} niet: {gat[1]}"
-                )
+            for naam in self.leden:
+                gat = _dekking([koers for koers in self.koersen if koers.instrument == naam], begin, eind)
+                if gat is not None and gat[0] == "eind" and eind_mag_ontbreken:
+                    ingekort = True
+                elif gat is not None:
+                    raise ToetsGeweigerd(f"de data van {naam} dekt {begin:%Y-%m-%d} tot {eind:%Y-%m-%d} niet: {gat[1]}")
             self.wereld(self.veld.kosten, begin, eind)  # weigert onbruikbare koersen
         for waarde in self.plan.varianten:
             laad_strategie(self.plan.regel)(**self.instellingen(waarde))  # weigert ongeldige instellingen
@@ -599,12 +683,10 @@ class _Opstelling:
             logpad=logpad,
             verboden_paden=self.veld.verboden_paden,
         )
-        vast = speel(
-            self.wereld(kosten, begin, eind), VASTHOUDEN, {"instrument": self.instrument}, apart_proces=False
-        )
+        vast = speel(self.wereld(kosten, begin, eind), VASTHOUDEN, {"instrument": self.maatstaf}, apart_proces=False)
         if [stand.tijd for stand in regel.verloop] != [stand.tijd for stand in vast.verloop]:
             raise RuntimeError("de regel en vasthouden liepen niet over dezelfde stappen")
-        return _Meting(regel, vast)
+        return _Meting(regel, vast, paar=len(self.leden) > 1)
 
 
 # ---------------------------------------------------------------- lezen in het logboek
@@ -763,7 +845,9 @@ def ontwikkeltoets(
 
     begin, eind = _periode(*plan.ontwikkeling)
     koersen, waarnemingen = buiten_de_kluis(
-        [koers for koers in veld.koersen if koers.instrument == instrument], veld.waarnemingen, plan.kluis_begint
+        [koers for koers in veld.koersen if koers.instrument in leden(instrument)],
+        veld.waarnemingen,
+        plan.kluis_begint,
     )
     afdruk, omstandigheden = _data_afdruk(koersen, waarnemingen), _omstandigheden(veld)
     opstelling = _Opstelling(plan, instrument, veld, koersen, waarnemingen, apart_proces=apart_proces, logmap=logmap)
@@ -818,9 +902,10 @@ def ontwikkeltoets(
         drempel = _drempel(plan, logboek.regels())
         cijfers, cijfers_dubbel = heel.cijfers(), dubbel.cijfers()
         gewonnen = sum(1 for venster in per_venster if venster["gewonnen"])
+        los = _losse_vensters([venster["jaren"] for venster in per_venster if venster["gewonnen"]])
         eisen = {
             "1": None if plan.min_trades is None else cijfers["orders"] >= plan.min_trades,
-            "2": gewonnen >= plan.vensters_nodig,
+            "2": gewonnen >= plan.vensters_nodig and los >= plan.losse_vensters,
             "3": cijfers_dubbel["voorsprong"] > _SPELING,
             "5": per_dag.t > drempel,
         }
@@ -836,6 +921,7 @@ def ontwikkeltoets(
             },
             "vensters": per_venster,
             "vensters_gewonnen": gewonnen,
+            **({"vensters_los": los, "vensters_los_nodig": plan.losse_vensters} if plan.losse_vensters else {}),
             "dagen": per_dag.aantal,
             "gemiddeld_per_dag": per_dag.gemiddeld,
             "standaardfout": per_dag.standaardfout,
@@ -897,14 +983,18 @@ def uitslag_ontwikkeling(plan: Toetsplan, instrument: str, logboek: Logboek) -> 
             gehaald = True if len(plateau) == len(plan.plateau) else None
         eis4 = Eis(4, gehaald, ("voorsprong met " + _opsomming(delen)) if delen else "nog niet gedraaid")
 
+    maatstaf = leden(instrument)[0]
+    vensters = (
+        f"{hoofd['vensters_gewonnen']} van de {len(hoofd['vensters'])} vensters beter dan "
+        f"{'vasthouden' if maatstaf == instrument else maatstaf + ' vasthouden'}, nodig: {plan.vensters_nodig}"
+    )
+    if "vensters_los" in hoofd:
+        vensters += (
+            f"; daarvan overlappen er {hoofd['vensters_los']} elkaar niet, nodig: {hoofd['vensters_los_nodig']}"
+        )
     eisen = (
         eis1,
-        Eis(
-            2,
-            hoofd["eisen"]["2"],
-            f"{hoofd['vensters_gewonnen']} van de {len(hoofd['vensters'])} vensters beter dan vasthouden, "
-            f"nodig: {plan.vensters_nodig}",
-        ),
+        Eis(2, hoofd["eisen"]["2"], vensters),
         Eis(3, hoofd["eisen"]["3"], f"voorsprong bij dubbele kosten {_procent(hoofd['dubbele_kosten']['voorsprong'])}"),
         eis4,
         Eis(5, hoofd["eisen"]["5"], f"t = {_komma(hoofd['t'])}, nodig: boven {_komma(hoofd['drempel'])}"),
@@ -1009,6 +1099,11 @@ def groepstoets(
     """
     if plan.min_trades is not None:
         raise ToetsGeweigerd(f"eis 1 van {plan.hypothese} wordt door de ontwikkeltoets zelf beoordeeld")
+    if any(len(leden(instrument)) > 1 for instrument in plan.instrumenten):
+        raise ToetsGeweigerd(
+            f"{plan.hypothese} speelt op een paar. Deze groepstoets laat de regel op elk instrument van de groep "
+            "afzonderlijk spelen (GROEPSMAAT) en past daar niet op: een groep van paren vraagt een eigen maat"
+        )
     regels = _controleer_vooraf(plan, veld, logboek)
     groep = _lees_groepskeuze(plan, logboek.vastgelegd(plan.hypothese).get(ONDERWERP_EIS1))
 
@@ -1244,7 +1339,7 @@ def kluistoets(
     omstandigheden = _omstandigheden(veld)
     opstellingen, ingekort = {}, False
     for instrument in door:
-        koersen = [koers for koers in veld.koersen if koers.instrument == instrument]
+        koersen = [koers for koers in veld.koersen if koers.instrument in leden(instrument)]
         vroeger = buiten_de_kluis(koersen, veld.waarnemingen, plan.kluis_begint)
         eerder = standen[instrument][1]
         if _data_afdruk(*vroeger) != eerder["data"] or omstandigheden != eerder["omstandigheden"]:
@@ -1252,12 +1347,13 @@ def kluistoets(
                 f"de data van vóór de kluis of de omstandigheden van {instrument} zijn veranderd sinds de "
                 "ontwikkeltoets"
             )
-        gat = _dekking(koersen, begin, eind)
-        if gat is not None and gat[0] == "eind" and not onvolledig:
-            raise ToetsGeweigerd(
-                f"de data van {instrument} dekt de kluisperiode niet tot het eind: {gat[1]}. De kluis gaat één "
-                "keer open: wacht tot de periode af is, of geef de reden mee met onvolledig='...'"
-            )
+        for naam in leden(instrument):
+            gat = _dekking([koers for koers in koersen if koers.instrument == naam], begin, eind)
+            if gat is not None and gat[0] == "eind" and not onvolledig:
+                raise ToetsGeweigerd(
+                    f"de data van {naam} dekt de kluisperiode niet tot het eind: {gat[1]}. De kluis gaat één "
+                    "keer open: wacht tot de periode af is, of geef de reden mee met onvolledig='...'"
+                )
         opstelling = _Opstelling(
             plan, instrument, veld, koersen, veld.waarnemingen, apart_proces=apart_proces, logmap=logmap
         )

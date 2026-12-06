@@ -27,13 +27,23 @@ class ShariaBewaker:
     instrument moet verstrijken voordat de volgende transactie in dat instrument mag.
     Bij dagkoersen en afwikkeling na twee dagen is dat 2: maandag gekocht, dan mag
     woensdag de volgende order. De standaard 0 betekent: geen wachttijd.
+
+    Met ``opbrengst_afwachten`` geldt die wachttijd ook voor de kas. Na een verkoop mag
+    er pas weer gekocht worden, in welk instrument ook, als de opbrengst is afgewikkeld:
+    maandag goud verkocht, dan mag woensdag zilver gekocht worden. Zonder deze stand
+    koopt een regel die van het ene instrument naar het andere wisselt het tweede met
+    geld dat er nog niet is. Geteld worden de koersperioden van het instrument dat
+    gekocht wordt.
     """
 
-    def __init__(self, toegestaan: set[str] | None = None, afwikkel_koersen: int = 0):
+    def __init__(
+        self, toegestaan: set[str] | None = None, afwikkel_koersen: int = 0, opbrengst_afwachten: bool = False
+    ):
         if afwikkel_koersen < 0:
             raise ValueError("afwikkel_koersen kan niet negatief zijn")
         self.toegestaan = None if toegestaan is None else set(toegestaan)
         self.afwikkel_koersen = afwikkel_koersen
+        self.opbrengst_afwachten = bool(opbrengst_afwachten)
 
     def toets_besluit(self, doel: dict[str, float], bekend: set[str]) -> Oordeel:
         for instrument, gewicht in sorted(doel.items()):

@@ -9,7 +9,10 @@ de toets met de zes eisen staan. Twee handelsregels zijn in het logboek vastgele
 C1. C1 is op 5 december 2026 op echte koersen getoetst en gezakt, voor bitcoin en voor
 ether (eis 2, 3 en 5). H1 is op 6 december 2026 getoetst en gezakt, voor goud en voor
 zilver (eis 2, 3 en 5); de groepstoets voor eis 1 is daardoor niet gedraaid. Beide regels
-zijn daarmee weerlegd en hun kluis blijft dicht. Er zit geen koersdata in deze repository.
+zijn daarmee weerlegd en hun kluis blijft dicht. Een derde regel, H2, staat klaar als
+concept: wisselen tussen goud en zilver op hun verhouding. Zijn voorregistratie is
+geschreven maar nog niet vastgelegd, en er is niets mee getest. Er zit geen koersdata in
+deze repository.
 
 Opnieuw draaien kan niet: elke poging staat met haar uitkomst in het logboek. Wie de data
 zelf wil ophalen: `python -m halal_ebt.laders haal data` (Kraken en ECB); de exports van
@@ -88,6 +91,12 @@ Vastgelegd op 3 december 2026:
 
 De verwachting staat er ook in, en die is voor allebei laag.
 
+Als concept, nog niet vastgelegd en nog niet getest:
+
+- [H2](logboek/voorregistraties/H2-wissel-goud-zilver.md): wisselen tussen goud en zilver
+  op hun verhouding, naar een regel van CXO Advisory. De wetenschappelijke literatuur
+  vindt dat de band tussen de twee metalen komt en gaat; ook hier is de verwachting laag.
+
 ## Koersdata ophalen
 
 ```
@@ -118,8 +127,8 @@ Een regel is pas iets waard als hij alle zes de eisen uit zijn voorregistratie h
 | 6 | Op de kluisdata blijft minstens de helft van de voorsprong per jaar over. | Kluistoets, één keer |
 
 De getallen per hypothese (welke varianten, welke jaren, hoeveel vensters, welke drempel)
-staan in een `Toetsplan`. `H1` en `C1` zijn overgenomen uit de voorregistraties, en een
-test houdt ze daarmee gelijk.
+staan in een `Toetsplan`. `H1`, `H2` en `C1` zijn overgenomen uit de voorregistraties, en
+een test houdt ze daarmee gelijk.
 
 ```python
 from halal_ebt.eisen import C1, Speelveld, kluistoets, ontwikkeltoets
@@ -149,12 +158,40 @@ Wat de toets afdwingt:
   dezelfde data en onder dezelfde omstandigheden als de ontwikkeltoets.
 - **Niets blijft tot na de test liggen.** Wat een voorregistratie belooft vast te leggen
   vóór de eerste test, moet er dan ook staan. Voor H1 zijn dat de databron,
-  de kosten en de invulling van eis 1; voor C1 de databron. Anders begint de toets niet.
+  de kosten en de invulling van eis 1; voor H2 de databron en de kosten; voor C1 de
+  databron. Anders begint de toets niet.
 
 De voorregistraties laten een paar dingen open, zoals wat "per jaar" precies betekent en
 wat er verdubbelt bij dubbele kosten. Hoe die zijn ingevuld, staat in `UITWERKING` in
 `eisen.py` en als notitie in het logboek, van vóór de eerste test. Een test bewaakt dat de
 code en die notitie gelijk blijven.
+
+## Een regel op twee instrumenten: het paar
+
+H2 wisselt tussen goud en zilver. Zo'n regel speelt op een paar, en dat staat in het plan
+als één naam: `"goud/zilver"`. Voor de toets verandert er dan dit:
+
+- **Eén wereld met allebei.** De regel ziet de koersen van beide instrumenten en mag in
+  beide handelen. Er is één oordeel, over het paar.
+- **De maat is het eerste vasthouden.** Bij `"goud/zilver"` is dat goud. De verhouding
+  waar de regel naar kijkt, is de koers van het eerste gedeeld door die van het tweede.
+- **Kopen wacht op de afwikkeling van de verkoop.** `ShariaBewaker(...,
+  opbrengst_afwachten=True)` houdt een koop tegen zolang de laatste verkoop op de rekening
+  niet is afgewikkeld. Van goud naar zilver gaat dus zo: goud verkopen, twee handelsdagen
+  contant, zilver kopen. Een paar toetsen met een bewaker die wel op afwikkeling wacht
+  maar niet op de opbrengst, weigert de toets.
+- **Losse tijdvakken.** Een plan kan met `losse_vensters` eisen dat van de gewonnen
+  vensters er een aantal elkaar niet overlappen. Voor H2 zijn dat er drie van de negen:
+  de literatuur vindt dat de band tussen goud en zilver komt en gaat, en zes gewonnen
+  vensters op een rij zijn dan nog maar één goede periode.
+- **Eis 1 staat open.** De groepstoets hieronder laat een regel op elk instrument apart
+  spelen en past niet op een paar. Een groepstoets voor paren komt er alleen als H2 de
+  rest van de ontwikkeltoets haalt, en ligt dan vast voordat ze draait. Tot er een oordeel
+  is, blijft de kluis dicht.
+
+```bash
+PYTHONPATH=src python -m halal_ebt.toets H2 data    # pas na het vastleggen van H2
+```
 
 ## Eis 1 voor een trage regel: de groepstoets
 
@@ -392,11 +429,10 @@ oordeel van de bewakers en de vingerafdruk van alles wat de strategie tot dan to
 
 ## Wat er nog niet is
 
-- De groep voor eis 1 van H1 staat nog niet in het logboek (`groepskeuze`). Tot dan begint
-  de toets van H1 niet.
+- Een groepstoets voor paren, voor eis 1 van H2. Die komt er alleen als H2 de rest van de
+  ontwikkeltoets haalt.
 - De handelaar op gevoel (spoor A) en de puntentelling van het duel.
-- Grenzen op dagverlies en terugval, en wachten tot de opbrengst van een verkoop is
-  afgewikkeld voordat ze in een ander instrument gaat.
+- Grenzen op dagverlies en terugval.
 
 ## Indeling
 
@@ -418,7 +454,7 @@ src/halal_ebt/
   toets.py         de toets op echte koersen draaien, vanaf de opdrachtregel
   kluis.py         de kluisjaren en de ene eindtoets
   zelftest.py      de test van de test
-  regels/          H1, C1 en de twee tegenstanders
+  regels/          H1, H2, C1 en de twee tegenstanders
 logboek/           het logboek en de voorregistraties
 onderzoek/         de ijking van de groepstoets op kunstmatige markten
 tests/             de tests

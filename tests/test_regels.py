@@ -8,11 +8,13 @@ from halal_ebt.kern import UTC, Waarneming
 from halal_ebt.kunstdata import toevalspad
 from halal_ebt.regels.c1_weekmomentum import WeekMomentum
 from halal_ebt.regels.h1_trend import TrendPerMaand
+from halal_ebt.regels.h2_verhouding import WisselOpVerhouding
 from halal_ebt.tijdmachine import speel
 from halal_ebt.wereld import Wereld
 from hulp import dagkaarsen, doelen, koersen_op, werkdagen
 
 H1 = "halal_ebt.regels.h1_trend:TrendPerMaand"
+H2 = "halal_ebt.regels.h2_verhouding:WisselOpVerhouding"
 C1 = "halal_ebt.regels.c1_weekmomentum:WeekMomentum"
 VASTHOUDEN = "halal_ebt.regels.tegenstanders:Vasthouden"
 WILLEKEURIG = "halal_ebt.regels.tegenstanders:Willekeurig"
@@ -102,6 +104,73 @@ def test_ongeldige_instellingen_worden_geweigerd():
         TrendPerMaand("X", maanden=0)
     with pytest.raises(ValueError):
         WeekMomentum("X", weken=0)
+    with pytest.raises(ValueError, match="minstens 2 maandeinden"):
+        WisselOpVerhouding("A/B", maanden=1)
+    for geen_paar in ("A", "A/A", "A/B/C", "A/", "A / B"):
+        with pytest.raises(ValueError, match="paar"):
+            WisselOpVerhouding(geen_paar)
+
+
+# ------------------------------------------------- H2: wisselen op de verhouding
+
+
+def _paar(dagen, verhoudingen: dict, tussendoor: float = 9.0, zonder_b=()) -> list:
+    """B staat stil op 10. A volgt de opgegeven verhouding A/B per datum; op andere dagen is ze ``tussendoor``."""
+    a = koersen_op(dagen, {dag: 10 * waarde for dag, waarde in verhoudingen.items()}, 10 * tussendoor, instrument="A")
+    return a + koersen_op([dag for dag in dagen if dag not in zonder_b], standaard=10, instrument="B")
+
+
+def h2(koersen, **instellingen):
+    wereld = Wereld(koersen, begin=instellingen.pop("begin", None))
+    return speel(wereld, H2, {"instrument": "A/B", **instellingen}, apart_proces=False)
+
+
+def test_h2_kiest_op_de_laatste_werkdag_van_de_maand_het_goedkope_van_de_twee():
+    maandeinden = {date(2024, 1, 31): 4, date(2024, 2, 29): 6, date(2024, 3, 29): 5, date(2024, 4, 30): 5}
+    uitkomst = h2(_paar(werkdagen(date(2024, 1, 1), date(2024, 5, 3)), maandeinden), maanden=2)
+    # Eind januari is er nog geen tweede maandeinde. Eind februari staat de verhouding (6) boven haar
+    # gemiddelde (5): B is goedkoop. Eind maart eronder (5 tegen 5,5): A. Eind april precies gelijk: A.
+    # Wat de verhouding halverwege de maand deed (9), telt niet.
+    assert doelen(uitkomst, "B") == [("2024-02-29", 1.0), ("2024-03-29", 0.0), ("2024-04-30", 0.0)]
+    assert doelen(uitkomst, "A") == [("2024-02-29", 0.0), ("2024-03-29", 1.0), ("2024-04-30", 1.0)]
+    assert [(u.instrument, u.tijd.date(), u.stuks > 0) for u in uitkomst.uitvoeringen] == [
+        ("B", date(2024, 3, 1), True),  # gekocht op de eerste handelsdag na het besluit
+        ("B", date(2024, 4, 1), False),
+        ("A", date(2024, 4, 1), True),  # deze wereld heeft geen bewaker die op de afwikkeling wacht
+    ]
+    (besluit,) = [stap["besluit"] for stap in uitkomst.stappen if stap["nu"].startswith("2024-02-29")]
+    assert besluit["reden"] == "verhouding A/B eind 2024-02: 6.0000 tegen gemiddeld 5.0000 over 2 maandeinden, dus B"
+
+
+def test_h2_vangnet_als_een_van_de_twee_op_het_maandeinde_geen_koers_heeft():
+    maandeinden = {date(2024, 1, 31): 4, date(2024, 2, 29): 6, date(2024, 3, 29): 5, date(2024, 4, 30): 7}
+    dagen = werkdagen(date(2024, 1, 1), date(2024, 5, 3))
+    uitkomst = h2(_paar(dagen, maandeinden, zonder_b={date(2024, 3, 29)}), maanden=2)
+    # Op 29 maart heeft alleen A een koers: geen besluit. Het valt op 1 april, met het laatste slot van maart
+    # van allebei: A van de 29e, B van de 28e.
+    assert doelen(uitkomst, "B") == [("2024-02-29", 1.0), ("2024-04-01", 0.0), ("2024-04-30", 1.0)]
+    (inhaal,) = [stap for stap in uitkomst.stappen if stap["nu"].startswith("2024-04-01")]
+    assert "eind 2024-03: 5.0000 tegen gemiddeld 5.5000" in inhaal["besluit"]["reden"]
+
+
+def test_h2_middelt_over_twaalf_maandeinden_en_wacht_tot_die_er_zijn():
+    dagen = werkdagen(date(2022, 12, 1), date(2024, 1, 5))
+    laatste = {(dag.year, dag.month): dag for dag in dagen}  # de laatste werkdag van elke maand
+    maandeinden = {dag: 5 for dag in laatste.values()}
+    maandeinden[laatste[(2023, 11)]] = 5.01  # net boven het gemiddelde van de twaalf: (11 x 5 + 5,01) / 12
+    maandeinden[laatste[(2023, 12)]] = 5.0
+    uitkomst = h2(_paar(dagen, maandeinden))
+    assert doelen(uitkomst, "B") == [("2023-11-30", 1.0), ("2023-12-29", 0.0)]
+    eerder = [stap["besluit"]["reden"] for stap in uitkomst.stappen if stap["nu"].startswith("2023-10-31")]
+    assert eerder == ["te weinig geschiedenis voor een gemiddelde over 12 maandeinden"]
+
+
+def test_h2_begint_midden_in_de_data_met_de_voorgeschiedenis():
+    dagen = werkdagen(date(2023, 12, 1), date(2024, 2, 9))
+    koersen = _paar(dagen, {date(2023, 12, 29): 4, date(2024, 1, 31): 6})
+    uitkomst = h2(koersen, maanden=2, begin=datetime(2024, 2, 1, tzinfo=UTC))
+    assert doelen(uitkomst, "B") == [("2024-02-01", 1.0)]  # het signaal van eind januari, direct bij de start
+    assert [(u.instrument, u.tijd.date()) for u in uitkomst.uitvoeringen] == [("B", date(2024, 2, 2))]
 
 
 # --------------------------------------------------------------- C1: momentum per week

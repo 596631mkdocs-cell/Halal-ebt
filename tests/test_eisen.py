@@ -19,6 +19,7 @@ from halal_ebt.eisen import (
     C1,
     GROEPSMAAT,
     H1,
+    H2,
     ONDERWERP_UITWERKING,
     UITWERKING,
     Speelveld,
@@ -35,7 +36,12 @@ from halal_ebt.eisen import (
 )
 from halal_ebt.kern import UTC, Koers, Waarneming
 from halal_ebt.kluis import KLUIS_BEGINT, open_de_kluis
-from halal_ebt.kosten import CRYPTO_LIMIETORDERS_VOORLOPIG, ETC_NA_AFWIKKELING_VOORLOPIG, Kostenmodel
+from halal_ebt.kosten import (
+    CRYPTO_LIMIETORDERS_VOORLOPIG,
+    ETC_NA_AFWIKKELING_VOORLOPIG,
+    H1_ETC_MET_WISSELKOSTEN,
+    Kostenmodel,
+)
 from halal_ebt.kunstdata import toevalspad, trendpad, weekmomentumpad
 from halal_ebt.logboek import KluisAlOpen, Logboek
 from halal_ebt.maatstaven import totaalrendement
@@ -75,6 +81,50 @@ T1 = replace(
     min_trades=None,
     eis1_elders="apart te beoordelen op andere grondstoffen",
 )
+
+
+# En een in de vorm van H2: de regel wisselt tussen twee instrumenten, en van de gewonnen vensters
+# mogen er twee elkaar niet overlappen.
+P1 = replace(
+    T1,
+    hypothese="P1",
+    regel="halal_ebt.regels.h2_verhouding:WisselOpVerhouding",
+    hoofdvariant=4,
+    plateau=(6,),
+    instrumenten=("goud/zilver",),
+    losse_vensters=2,
+    eis1_elders="apart te beoordelen op andere paren",
+)
+P0 = replace(P1, hypothese="P0", losse_vensters=0)
+PAARBEWAKER = ShariaBewaker({"goud", "zilver"}, afwikkel_koersen=2, opbrengst_afwachten=True)
+
+
+@lru_cache
+def wip(alleen: tuple[int, ...] | None = None, d: float = 0.03) -> tuple[Koers, ...]:
+    """Goud en zilver waarvan de verhouding elke maand heen en weer wipt, van 2015 tot en met 2021.
+
+    Goud stijgt elke werkdag een fractie. De logaritme van goud gedeeld door zilver staat aan het eind
+    van de ene maand op +d en aan het eind van de volgende op -d, met een rechte lijn ertussen. Wie bij
+    een hoge verhouding zilver koopt, heeft de maand erna de wind mee. Met ``alleen`` wipt de verhouding
+    alleen in die jaren en staat ze verder stil op nul.
+    """
+    dagen = werkdagen(date(2015, 1, 1), date(2021, 12, 31))
+    per_maand: dict[tuple[int, int], list[date]] = {}
+    for dag in dagen:
+        per_maand.setdefault((dag.year, dag.month), []).append(dag)
+    goud, zilver, slot, vorig_eind = {}, {}, 100.0, 0.0
+    for nummer, (maand, van_de_maand) in enumerate(per_maand.items()):
+        eind = 0.0 if alleen is not None and maand[0] not in alleen else (d if nummer % 2 == 0 else -d)
+        for plek, dag in enumerate(van_de_maand, start=1):
+            slot *= 1.0002
+            verhouding = vorig_eind + (eind - vorig_eind) * plek / len(van_de_maand)
+            goud[dag], zilver[dag] = slot, slot / math.exp(verhouding)
+        vorig_eind = eind
+    return tuple(koersen_op(dagen, goud, instrument="goud") + koersen_op(dagen, zilver, instrument="zilver"))
+
+
+def paarveld(koersen=None, sharia=PAARBEWAKER) -> Speelveld:
+    return Speelveld(wip() if koersen is None else koersen, kosten=H1_ETC_MET_WISSELKOSTEN, sharia=sharia)
 
 
 @lru_cache
@@ -179,12 +229,45 @@ def test_de_plannen_van_h1_en_c1_volgen_de_voorregistraties():
             laad_strategie(plan.regel)(**{"instrument": plan.instrumenten[0], plan.knop: waarde})
 
 
+def test_het_plan_van_h2_volgt_de_voorregistratie():
+    h2 = _tekst("H2-wissel-goud-zilver.md")
+
+    assert (H2.hoofdvariant, H2.plateau, H2.ontwikkeling, H2.kluis) == (12, (9, 15), (2012, 2022), (2023, 2026))
+    assert "`WisselOpVerhouding`, met `maanden=12`, op het paar `goud/zilver`" in h2
+    assert H2.instrumenten == ("goud/zilver",) and "Er is dus één oordeel, niet één per metaal" in h2
+    assert "9 en 15 maandeinden: alleen voor de eis van een plateau" in h2
+    assert "2012 tot en met 2022: ontwikkelperiode" in h2 and "2023 tot en met 2026: de kluis" in h2
+    assert len(H2.vensters()) == 9 and H2.vensters()[0] == (2012, 2014) and H2.vensters()[-1] == (2020, 2022)
+    assert "Vensters van drie jaar" in h2 and "Dat zijn er negen" in h2 and "In minstens zes" in h2
+    assert H2.vensters_nodig == 6 and H2.losse_vensters == 3
+    assert "minstens drie zijn die elkaar niet overlappen" in h2
+    assert H2.pogingen == 3 and "Dat zijn drie pogingen" in h2 and "boven 2,13" in h2 and H2.drempel == 2.13
+    assert round(NormalDist().inv_cdf(1 - 0.05 / H2.pogingen), 2) == H2.drempel
+    # Eis 1 valt buiten de toets en houdt de kluis dicht tot er een oordeel is.
+    assert H2.min_trades is None and "haalt naar verwachting geen 100 trades" in h2
+    assert "hoeveel trades hij zelf ook haalt" in h2 and "hoeveel trades hij zelf ook haalt" in H2.eis1_elders
+    assert "blijft de kluis dicht" in h2
+    assert H2.vooraf == ("databron", "kosten")
+    # Dezelfde kosten als H1: 0,2 procent per koop of verkoop, dus 0,4 procent per wissel.
+    assert H2.kosten == H1.kosten and H2.kosten.per_kant() * 2 == pytest.approx(0.004)
+    assert "0,4 procent per wissel" in h2
+    assert H2.kluis_begint == KLUIS_BEGINT["dagdata"]
+    for waarde in H2.varianten:  # de regel bestaat, kent de knop en speelt op het paar
+        regel = laad_strategie(H2.regel)(**{"instrument": H2.instrumenten[0], H2.knop: waarde})
+        assert (regel.eerste, regel.tweede, regel.maanden) == ("goud", "zilver", waarde)
+
+
 def test_een_plan_dat_niet_klopt_wordt_geweigerd():
     for fout in (
         {"plateau": (1,)},  # de hoofdvariant nog een keer
         {"instrumenten": ()},
+        {"instrumenten": ("a/a",)},  # een paar bestaat uit twee verschillende instrumenten
+        {"instrumenten": ("a/b/c",)},
+        {"instrumenten": ("a/",)},
         {"kluis": (2021, 2022)},  # een gat tussen ontwikkelen en de kluis
         {"vensters_nodig": 4},  # er zijn maar drie vensters
+        {"losse_vensters": 3},  # in vier jaar passen maar twee vensters van twee jaar naast elkaar
+        {"losse_vensters": -1},
         {"min_trades": None},  # zonder te zeggen hoe eis 1 dan wel beoordeeld wordt
     ):
         with pytest.raises(ValueError):
@@ -600,6 +683,120 @@ def test_in_de_kluis_moet_minstens_de_helft_van_de_voorsprong_overblijven(tmp_pa
     assert 0 < cijfers["voorsprong_per_jaar"] < 0.5 * cijfers["ontwikkeling_per_jaar"]
     assert uitslag.stand == "gezakt" and uitslag.gezakt_op == [6]
     assert "Oordeel: gezakt op eis 6." in uitslag.als_tekst()
+
+
+# ---------------------------------------------------------------------- een regel op een paar
+
+
+def test_een_paar_speelt_in_een_wereld_met_allebei_tegen_het_eerste_vasthouden(tmp_path):
+    logboek = boek(tmp_path, P1)
+    uitslag = ontwikkeltoets(P1, "goud/zilver", paarveld(), logboek, apart_proces=False)
+
+    assert uitslag.stand == "open" and uitslag.gezakt_op == []
+    assert [eis.gehaald for eis in uitslag.eisen] == [None, True, True, True, True]
+    assert uitslag.titel.startswith("P1, goud/zilver:")
+    assert uitslag.eisen[1].uitleg == (
+        "3 van de 3 vensters beter dan goud vasthouden, nodig: 2; daarvan overlappen er 2 elkaar niet, nodig: 2"
+    )
+    hoofd, plateau = logboek.pogingen("P1")
+    assert hoofd["inhoud"]["variant"] == {"maanden": 4, "instrument": "goud/zilver"}
+    assert plateau["inhoud"]["variant"] == {"maanden": 6, "instrument": "goud/zilver"}
+
+    # De cijfers zijn die van een gewone run in een wereld met goud en zilver, naast goud vasthouden.
+    cijfers = uitkomst_van(logboek)
+    koersen = [koers for koers in wip() if koers.tijd < datetime(2020, 1, 1, tzinfo=UTC)]
+
+    def los(strategie, instellingen):
+        wereld = Wereld(
+            koersen, kosten=H1_ETC_MET_WISSELKOSTEN, sharia=PAARBEWAKER, begin=datetime(2016, 1, 1, tzinfo=UTC)
+        )
+        return speel(wereld, strategie, instellingen, apart_proces=False)
+
+    regel = los(P1.regel, {"instrument": "goud/zilver", "maanden": 4})
+    vast = los(eisen.VASTHOUDEN, {"instrument": "goud"})
+    assert cijfers["rendement"] == pytest.approx(totaalrendement(regel.verloop))
+    assert cijfers["vasthouden"] == pytest.approx(totaalrendement(vast.verloop))
+    assert cijfers["voorsprong"] > 0.5 and cijfers["orders"] == len(regel.uitvoeringen)
+    assert cijfers["omstandigheden"]["opbrengst_afwachten"] is True
+    assert cijfers["omstandigheden"]["toegestaan"] == ["goud", "zilver"]
+
+    # De regel wisselt elke maand: verkopen, en twee koersen later kopen met de afgewikkelde opbrengst.
+    wissels = [u for u in regel.uitvoeringen if u.stuks < 0]
+    assert len(wissels) >= 40
+    for verkoop in wissels[:-1]:
+        koop = next(u for u in regel.uitvoeringen if u.tijd > verkoop.tijd)
+        tussen = [stand for stand in regel.verloop if verkoop.tijd <= stand.tijd < koop.tijd]
+        assert koop.stuks > 0 and koop.instrument != verkoop.instrument and len(tussen) == 2
+        assert all(stand.belegd == 0.0 for stand in tussen)
+    in_bezit = cijfers["deel_van_de_tijd_in"]
+    assert set(in_bezit) == {"goud", "zilver"} and 0.3 < in_bezit["zilver"] < in_bezit["goud"] < 0.6
+    assert sum(in_bezit.values()) == pytest.approx(cijfers["deel_van_de_tijd_belegd"], abs=0.01)
+
+    # Eis 1 valt buiten deze toets: de kluis blijft dicht tot er een oordeel is, en gaat dan open voor het paar.
+    with pytest.raises(ToetsGeweigerd, match="eis 1 van P1 heeft nog geen oordeel: apart te beoordelen op andere paren"):
+        kluistoets(P1, paarveld(), logboek, apart_proces=False)
+    leg_oordeel_vast(logboek, P1, 1, True, "werkt op de vastgelegde groep van paren")
+    kluis = kluistoets(P1, paarveld(), logboek, apart_proces=False)["goud/zilver"]
+    assert kluis.gehaald and [(eis.nummer, eis.gehaald) for eis in kluis.eisen] == [(6, True)]
+    aanmelding = logboek.pogingen("P1")[-1]["inhoud"]
+    assert aanmelding["kluis"] is True and aanmelding["variant"] == {"maanden": 4, "instrumenten": ["goud/zilver"]}
+    assert logboek.controleer() == []
+
+
+def test_gewonnen_vensters_die_overlappen_zijn_geen_losse_tijdvakken(tmp_path):
+    """Het patroon zit alleen in 2017. Twee van de drie vensters zijn gewonnen, maar ze delen dat ene jaar."""
+    logboek = boek(tmp_path, P1, P0)
+    veld = paarveld(wip(alleen=(2017,)))
+
+    streng = ontwikkeltoets(P1, "goud/zilver", veld, logboek, apart_proces=False)
+    assert streng.gezakt_op == [2]
+    assert streng.eisen[1].uitleg == (
+        "2 van de 3 vensters beter dan goud vasthouden, nodig: 2; daarvan overlappen er 1 elkaar niet, nodig: 2"
+    )
+    cijfers = uitkomst_van(logboek)
+    assert [venster["gewonnen"] for venster in cijfers["vensters"]] == [True, True, False]
+    assert (cijfers["vensters_gewonnen"], cijfers["vensters_los"], cijfers["vensters_los_nodig"]) == (2, 1, 2)
+
+    # Zonder die extra eis is twee van de drie genoeg, en staat er niets over overlappen in de uitkomst.
+    soepel = ontwikkeltoets(P0, "goud/zilver", veld, logboek, apart_proces=False)
+    assert soepel.eisen[1].gehaald is True
+    assert soepel.eisen[1].uitleg == "2 van de 3 vensters beter dan goud vasthouden, nodig: 2"
+    assert "vensters_los" not in uitkomst_van(logboek, 1)
+
+
+def test_losse_vensters_telt_het_grootste_aantal_dat_elkaar_niet_overlapt():
+    negen = H2.vensters()
+    assert eisen._losse_vensters([]) == 0 and eisen._losse_vensters(negen) == 3
+    assert eisen._losse_vensters([negen[0], negen[3], negen[6]]) == 3  # 2012-2014, 2015-2017 en 2018-2020
+    assert eisen._losse_vensters(negen[:3]) == 1  # 2012-2014, 2013-2015 en 2014-2016 delen 2014
+    # Zes van de negen gewonnen is niet vanzelf drie losse tijdvakken: twee klonten van drie zijn er twee.
+    assert eisen._losse_vensters([negen[plek] for plek in (1, 2, 3, 5, 6, 7)]) == 2
+
+
+def test_een_paar_vraagt_data_en_een_bewaker_voor_allebei(tmp_path):
+    logboek = boek(tmp_path, P1)
+    alleen_goud = [koers for koers in wip() if koers.instrument == "goud"]
+    for match, veld in (
+        ("de data van zilver dekt 2016-01-01 tot 2020-01-01 niet: 0 koersen", paarveld(alleen_goud)),
+        ("laat zilver niet toe", paarveld(sharia=ShariaBewaker({"goud"}))),
+        # Wie op afwikkeling wacht, moet bij een paar ook op de opbrengst van de verkoop wachten.
+        ("opbrengst_afwachten", paarveld(sharia=ShariaBewaker({"goud", "zilver"}, afwikkel_koersen=2))),
+    ):
+        with pytest.raises(ToetsGeweigerd, match=match):
+            ontwikkeltoets(P1, "goud/zilver", veld, logboek, apart_proces=False)
+    with pytest.raises(ToetsGeweigerd, match="goud hoort niet bij P1"):
+        ontwikkeltoets(P1, "goud", paarveld(), logboek, apart_proces=False)
+    # De groepstoets van H1 speelt op losse instrumenten en past niet op een paar.
+    with pytest.raises(ToetsGeweigerd, match="P1 speelt op een paar"):
+        groepstoets(P1, paarveld(), logboek, apart_proces=False)
+    assert soorten(logboek) == ["hypothese"]  # er is niets aangemeld
+
+
+def test_op_de_opbrengst_wachten_hoort_bij_de_omstandigheden_maar_alleen_als_het_aan_staat():
+    """Zo blijven de omstandigheden bij de uitkomsten van H1 en C1 in het logboek wat ze waren."""
+    gewoon = eisen._omstandigheden(paarveld(sharia=ShariaBewaker({"goud", "zilver"}, afwikkel_koersen=2)))
+    assert "opbrengst_afwachten" not in gewoon
+    assert eisen._omstandigheden(paarveld()) == {**gewoon, "opbrengst_afwachten": True}
 
 
 # ------------------------------------------------------------------------ de groepstoets
