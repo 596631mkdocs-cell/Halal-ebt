@@ -7,8 +7,13 @@ waarin elk idee vastligt voordat het getest wordt.
 **Stand van zaken.** De tijdmachine, het bewijs dat ze niet vooruitkijkt, het logboek en
 de toets met de zes eisen staan. Twee handelsregels zijn in het logboek vastgelegd, H1 en
 C1. C1 is op 5 december 2026 op echte koersen getoetst en gezakt, voor bitcoin en voor
-ether (eis 2, 3 en 5). H1 wacht op zijn eerste toets. Er zit geen koersdata in deze
-repository.
+ether (eis 2, 3 en 5). H1 is op 6 december 2026 getoetst en gezakt, voor goud en voor
+zilver (eis 2, 3 en 5); de groepstoets voor eis 1 is daardoor niet gedraaid. Beide regels
+zijn daarmee weerlegd en hun kluis blijft dicht. Er zit geen koersdata in deze repository.
+
+Opnieuw draaien kan niet: elke poging staat met haar uitkomst in het logboek. Wie de data
+zelf wil ophalen: `python -m halal_ebt.laders haal data` (Kraken en ECB); de exports van
+WisdomTree moeten met de hand uit een browser komen.
 
 ## Snel beginnen
 
