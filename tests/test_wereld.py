@@ -101,6 +101,41 @@ def test_wachten_op_afwikkeling():
     assert verkoop.besloten_op == koersen[1].tijd
 
 
+def _twee_instrumenten(dagen: int = 9) -> list[Koers]:
+    return [dagkoers(dag, 100, 100, instrument=naam) for dag in range(1, dagen + 1) for naam in ("X", "Y")]
+
+
+def test_wie_op_de_opbrengst_wacht_koopt_pas_als_de_verkoop_is_afgewikkeld():
+    """Van X naar Y wisselen: eerst verkopen, twee koersen wachten, dan pas kopen."""
+    wissel = Besluit(doel={"X": 0.0, "Y": 1.0})
+    script = [KOOP, Besluit(), Besluit(), wissel]
+
+    bewaker = ShariaBewaker(afwikkel_koersen=2, opbrengst_afwachten=True)
+    uitkomst = speel(Wereld(_twee_instrumenten(), sharia=bewaker), Script(script), apart_proces=False)
+    gedaan = [(u.instrument, u.tijd.day, u.stuks > 0) for u in uitkomst.uitvoeringen]
+    # De eerste koop wacht nergens op. Besloten op dag 4: X verkocht op dag 5, Y gekocht op dag 7.
+    assert gedaan == [("X", 2, True), ("X", 5, False), ("Y", 7, True)]
+    assert uitkomst.uitvoeringen[2].besloten_op.day == 4  # de wens bleef staan tot het geld er was
+    assert [stand.belegd for stand in uitkomst.verloop[4:6]] == [0.0, 0.0]  # dag 5 en 6: alles contant
+    assert uitkomst.verloop[6].belegd == pytest.approx(1.0)
+
+    # Zonder die stand telt de wachttijd alleen per instrument, en koopt de wereld Y met geld dat er nog niet is.
+    per_instrument = ShariaBewaker(afwikkel_koersen=2)
+    uitkomst = speel(Wereld(_twee_instrumenten(), sharia=per_instrument), Script(script), apart_proces=False)
+    assert [(u.instrument, u.tijd.day) for u in uitkomst.uitvoeringen] == [("X", 2), ("X", 5), ("Y", 5)]
+
+
+def test_op_de_opbrengst_wachten_houdt_alleen_kopen_tegen():
+    half = Besluit(doel={"X": 0.5, "Y": 0.5})
+    script = [half, Besluit(), Besluit(), Besluit(doel={"X": 0.0}), Besluit(doel={"Y": 0.0}), KOOP]
+    bewaker = ShariaBewaker(afwikkel_koersen=2, opbrengst_afwachten=True)
+    uitkomst = speel(Wereld(_twee_instrumenten(), sharia=bewaker), Script(script), apart_proces=False)
+    gedaan = [(u.instrument, u.tijd.day, u.stuks > 0) for u in uitkomst.uitvoeringen]
+    # Twee kopen op één dag mag: er is niets verkocht. Y verkopen op dag 6 mag ook, een dag na de verkoop
+    # van X: dat bezit is al lang afgewikkeld. De koop van dag 6 wacht op de laatste verkoop, die van dag 6.
+    assert gedaan == [("X", 2, True), ("Y", 2, True), ("X", 5, False), ("Y", 6, False), ("X", 8, True)]
+
+
 def test_zonder_wachttijd_mag_de_volgende_koers():
     koersen = [dagkoers(dag, 100, 100) for dag in range(1, 7)]
     uitkomst = speel(Wereld(koersen), Script([KOOP, VERKOOP]), apart_proces=False)

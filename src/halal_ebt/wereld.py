@@ -136,6 +136,7 @@ class Wereld:
         self._slot: dict[str, float] = {}
         self._wens: dict[str, tuple[float, datetime]] = {}
         self._koersen_sinds_transactie: dict[str, int] = {}
+        self._koersen_sinds_verkoop: dict[str, int] | None = None  # per instrument, sinds de laatste verkoop
         self._laatste_oordeel: dict | None = None
 
         self.uitvoeringen: list[Uitvoering] = []
@@ -250,12 +251,24 @@ class Wereld:
         for instrument in self._stuks:
             self._stuks[instrument] *= factor
 
+    def _opbrengst_is_binnen(self, instrument: str) -> bool:
+        """Mag er gekocht worden, gezien de laatste verkoop op de rekening?
+
+        Telt alleen als de bewaker op de opbrengst wacht. Een koop in dezelfde stap als
+        een verkoop wacht dan ook: de verkoop gaat voor, en zijn opbrengst is er nog niet.
+        """
+        if self._koersen_sinds_verkoop is None:
+            return True
+        return self.sharia.mag_handelen(self._koersen_sinds_verkoop[instrument])
+
     def _voer_uit_wat_klaarstaat(self, nieuw: dict[str, list[Koers]], nu: datetime):
         klaar = []
         for instrument, rij in nieuw.items():
             koers = rij[-1]
             if instrument in self._koersen_sinds_transactie:
                 self._koersen_sinds_transactie[instrument] += len(rij)
+            if self._koersen_sinds_verkoop is not None:
+                self._koersen_sinds_verkoop[instrument] += len(rij)
             wens = self._wens.get(instrument)
             if wens is None:
                 continue
@@ -308,6 +321,8 @@ class Wereld:
                 if verschil <= drempel:
                     del self._wens[instrument]
                     continue
+                if not self._opbrengst_is_binnen(instrument):
+                    continue  # de laatste verkoop is nog niet afgewikkeld: de wens blijft staan
                 ruimte = (self._kas - self.kosten.vast_per_order) / (1.0 + self.kosten.per_kant())
                 waarde = min(verschil, ruimte)  # nooit meer kopen dan de kas toelaat
                 if waarde <= drempel:
@@ -320,6 +335,8 @@ class Wereld:
                 self._stuks[instrument] = self._stuks.get(instrument, 0.0) + stuks
             del self._wens[instrument]
             self._koersen_sinds_transactie[instrument] = 0
+            if stuks < 0 and self.sharia.opbrengst_afwachten:
+                self._koersen_sinds_verkoop = {naam: 0 for naam in self._koersen}
             uitvoering = Uitvoering(instrument, nu, besloten_op, prijs, stuks, waarde, kosten)
             self.uitvoeringen.append(uitvoering)
             gedaan.append(uitvoering)

@@ -42,6 +42,24 @@ def vingerafdruk(*delen: bytes) -> str:
     return som.hexdigest()
 
 
+PAARTEKEN = "/"
+
+
+def leden(instrument: str) -> tuple[str, ...]:
+    """De instrumenten achter één naam: een paar schrijf je als ``"eerste/tweede"``, de rest is zichzelf.
+
+    Een regel die tussen twee instrumenten wisselt, speelt op een paar. Weigert een naam
+    die geen instrument is en ook geen paar van twee verschillende instrumenten.
+    """
+    delen = tuple(instrument.split(PAARTEKEN))
+    if len(delen) > 2 or len(set(delen)) != len(delen) or any(not deel or deel != deel.strip() for deel in delen):
+        raise ValueError(
+            f"{instrument!r} is geen instrument en geen paar: een paar is 'eerste{PAARTEKEN}tweede', met twee "
+            "verschillende instrumenten"
+        )
+    return delen
+
+
 def _is_getal(waarde) -> bool:
     return isinstance(waarde, (int, float)) and not isinstance(waarde, bool) and math.isfinite(waarde)
 

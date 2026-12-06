@@ -129,3 +129,17 @@ def test_in_euro_gebruikt_alleen_een_bekende_wisselkoers():
     assert [k.tijd.day for k in koersen] == [2, 3, 4]  # op 1 januari is er nog geen koers bekend
     assert [round(k.slot, 6) for k in koersen] == [100.0, 100.0, 100.0]
     assert koersen[0].tijd == datetime(2024, 1, 2, 22, tzinfo=UTC)
+
+
+def test_groep_weigert_verkeerd_product(tmp_path):
+    from halal_ebt.laders import wisdomtree_groep
+
+    (tmp_path / "ecb").mkdir()
+    (tmp_path / "ecb" / "eurusd.csv").write_text("TIME_PERIOD,OBS_VALUE\n2024-01-02,1.1\n")
+    (tmp_path / "wisdomtree" / "groep").mkdir(parents=True)
+    _xlsx(tmp_path / "wisdomtree" / "groep" / "koper.xlsx", [["WisdomTree Nickel"], ["Date", "NAV"], ["2024-01-02", 1.0]])
+    with pytest.raises(ValueError):
+        wisdomtree_groep(tmp_path, ["koper"])
+    _xlsx(tmp_path / "wisdomtree" / "groep" / "koper.xlsx", [["WisdomTree Copper"], ["Date", "NAV"], ["2024-01-02", 1.1]])
+    [koers] = wisdomtree_groep(tmp_path, ["koper"])
+    assert (koers.instrument, round(koers.slot, 9)) == ("koper", 1.0)
