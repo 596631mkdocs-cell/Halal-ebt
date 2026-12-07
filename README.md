@@ -24,7 +24,7 @@ Je hebt Python 3.11 of nieuwer nodig. De kern gebruikt alleen wat bij Python zit
 
 ```
 python -m pip install -e ".[dev]"
-python -m pytest                         # de tests, ongeveer 40 seconden
+python -m pytest                         # de tests, ongeveer een minuut
 python -m halal_ebt.zelftest             # de test van de test, ongeveer een minuut
 python -m halal_ebt.logboek controleer   # klopt het logboek nog?
 ```
@@ -398,6 +398,32 @@ if __name__ == "__main__":  # nodig, omdat de strategie in een apart proces star
 Maak de map `runs` eerst aan. Het logbestand van een run bevat per stap het besluit, het
 oordeel van de bewakers en de vingerafdruk van alles wat de strategie tot dan toe zag.
 
+## De handelaar op gevoel (spoor A)
+
+Spoor A is een taalmodel dat op eigen oordeel handelt. De bouwstenen staan er, maar er is
+nog niets vastgelegd in het logboek en er is nog geen echt model aangeroepen. Het voorstel
+staat in `logboek/voorregistraties/A1-handelaar-op-gevoel.md`.
+
+- **Het model komt nooit bij de data.** De handelaar is een gewone strategie in het proces
+  zonder netwerk. Hij geeft geen besluit terug maar een vraag: de vaste opdracht met het
+  dossier van dat moment. De tijdmachine legt die vraag voor aan de modelkamer in het
+  hoofdproces en geeft alleen de teksten van de antwoorden terug.
+- **Vijf keer dezelfde vraag.** Minstens drie geldige antwoorden moeten binnen 25 punten
+  van elkaar liggen; dan geldt de middelste positie. Anders verandert er niets.
+- **Een plafond in de code.** Elke aanroep gaat tegen de lijstprijs het kasboek in. Past
+  een besluit in het ongunstigste geval niet meer onder het maandplafond, dan wordt er
+  niets gevraagd en blijft de positie staan.
+- **Vraag en antwoorden staan in het logbestand**, vóór het besluit.
+
+De echte aansluiting (`gevoel/claude.py`) gebruikt de officiële SDK van Anthropic en leest
+de sleutel uit de omgevingsvariabele `DUEL_CLAUDE_KEY`. Een sleutel hoort nooit in deze
+repository.
+
+```
+python -m pip install -e ".[model]"
+python -m halal_ebt.gevoel.proef --uit MAP   # de proefmeting op verzonnen koersen; kost echt geld
+```
+
 ## Wat deze opstelling niet kan
 
 - **Een bron met verkeerde tijdstempels.** Biedt een bron herziene cijfers aan met de
@@ -431,7 +457,8 @@ oordeel van de bewakers en de vingerafdruk van alles wat de strategie tot dan to
 
 - Een groepstoets voor paren. H2 zakte al in de ontwikkeltoets en had haar niet nodig;
   een volgende regel op een paar wel.
-- De handelaar op gevoel (spoor A) en de puntentelling van het duel.
+- De vastlegging en de arena's van de handelaar op gevoel (geheugentest, blinde proef,
+  naspelen, live) en de puntentelling van het duel.
 - Grenzen op dagverlies en terugval.
 
 ## Indeling
@@ -455,6 +482,7 @@ src/halal_ebt/
   kluis.py         de kluisjaren en de ene eindtoets
   zelftest.py      de test van de test
   regels/          H1, H2, C1 en de twee tegenstanders
+  gevoel/          de handelaar op gevoel: opdracht en dossier, formulier, modelkamer, kostenteller
 logboek/           het logboek en de voorregistraties
 onderzoek/         de ijking van de groepstoets op kunstmatige markten
 tests/             de tests

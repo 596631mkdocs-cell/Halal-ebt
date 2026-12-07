@@ -36,14 +36,24 @@ zijn eigen voorstellen uit het conceptdocument.
 
 ## Deelnemers
 
-Volgt uit Mohameds keuze op de kaart van 7 december.
+Mohamed koos op 7 december 2026 op de kaart: "Goedkoop speelt, sterkste loopt mee".
 
-- A1, de speler: het model dat het duel speelt. Zijn modelkosten tellen mee in de
-  uitslag.
-- A2, de meetlat (alleen als Mohamed die kiest): een tweede model met precies dezelfde
-  opdracht, dezelfde dagen en dezelfde regels. Het telt niet mee voor de uitslag van het
-  duel en verandert de lat voor de anderen niet. Het antwoord dat het geeft: handelt een
-  sterker model beter, en boven welk kapitaal verdient het zijn eigen kosten terug.
+- A1, de speler: Claude Haiku 5.5 (`claude-haiku-5-5`). Dit model speelt het duel. Zijn
+  modelkosten tellen mee in de uitslag. Maandplafond: 2 euro.
+- A2, de meetlat: Claude Fable 5.2 (`claude-fable-5-2`). Precies dezelfde opdracht,
+  dezelfde dagen en dezelfde regels. Het telt niet mee voor de uitslag van het duel en
+  verandert de lat voor de anderen niet. Het antwoord dat het geeft: handelt een sterker
+  model beter, en boven welk kapitaal verdient het zijn eigen kosten terug.
+  Maandplafond: 45 euro. Eenmalig, voor de geheugentest en het naspelen: ongeveer
+  85 euro. Aan de blinde proef doet A2 niet mee; die zou ongeveer 72 euro extra kosten.
+
+Het denkniveau en het maximum aan uitvoer per aanroep volgen uit de proefmeting (zie
+onderaan). De regel daarvoor ligt vast vóór de meting (voorstel): het standaardniveau
+van het model, voor Haiku 5.5 "medium" en voor Fable 5.2 "high". Past dat naar
+verwachting niet onder 70 procent van het maandplafond, of komt minder dan negen op de
+tien formulieren geldig terug, dan telkens één niveau lager.
+Het maximum aan uitvoer is twee keer het hoogste dat in de proefmeting gemeten is, naar
+boven afgerond op 500 tokens.
 
 Per deelnemer liggen vast: de naam van het model zoals de API die kent, het denkniveau,
 het maximum aan uitvoer per aanroep en het maandplafond. Elk van die namen is bij
@@ -56,6 +66,10 @@ opdracht is een nieuwe deelnemer met een eigen vastlegging, en telt als nieuwe p
   zoekfunctie, geen geheugen van eerdere aanroepen. Het model krijgt de opdracht en het
   dossier hieronder, en verder niets.
 - Elk besluit wordt vijf keer gevraagd, los van elkaar, met letterlijk dezelfde vraag.
+- De opdracht gaat mee als systeemtekst, het dossier als het enige bericht. Behalve het
+  denkniveau en het maximum aan uitvoer wordt er niets ingesteld.
+- Een model dat weigert, krijgt geen vervanger. Een antwoord van een ander model zou de
+  meting vervuilen; het telt als geen antwoord.
 - De code eromheen is vast en doet alleen dit: het dossier opstellen, het formulier
   lezen, vijf antwoorden samenvoegen, kosten tellen en het besluit doorgeven aan de
   bewakers. Het model kan alleen voorstellen.
@@ -166,9 +180,16 @@ Per markt dezelfde als voor de regel van spoor B op die markt.
   uit tegoed dat bij een abonnement hoort.
 - Per deelnemer ligt een maandplafond vast. Past een besluit er in het ongunstigste
   geval niet meer onder, dan komt er die dag geen besluit, blijft de positie staan en
-  komt dat in het logboek van de run.
+  komt dat in het logboek van de run. Het ongunstigste geval rekent met één token per
+  byte van de prompt en met het volle maximum aan uitvoer, voor alle vijf herhalingen.
+- Een storing, drukte, een time-out, een limiet, een leeg tegoed of een weigering telt
+  als geen antwoord. Een verkeerde sleutel, een onbekend model of een aanvraag die de
+  API afkeurt, stopt de run: dat is een fout in de opzet en die moet opvallen.
+- Is van een mislukte aanroep niet bekend wat hij kostte, dan wordt het hoogste bedrag
+  geboekt dat hij kan hebben gekost. Zo staat het kasboek nooit lager dan de rekening.
 
-Code: `src/halal_ebt/gevoel/kostenteller.py`. De prijzen zijn op 7 december 2026 gelezen
+Code: `src/halal_ebt/gevoel/kostenteller.py`, `model.py` (de modelkamer, de enige plek
+waar een model wordt aangeroepen) en `claude.py`. De prijzen zijn op 7 december 2026 gelezen
 op <https://platform.claude.com/docs/en/about-claude/pricing>.
 
 ## De arena's
@@ -282,11 +303,14 @@ dan moet hij in ongeveer 70 procent van die gevallen gelijk krijgen.
 
 ## Wat nog moet gebeuren vóór het vastleggen
 
-- Mohameds keuze van de deelnemers en hun maandplafond.
-- Een proefmeting op kunstmatige koersen, voor een paar cent: hoeveel tokens kost een
-  aanroep per model en per denkniveau. Daaruit volgen het denkniveau en het maximum aan
-  uitvoer per deelnemer. Kunstmatige koersen zeggen niets over de markt, dus de
-  proefmeting raakt geen bewijs.
+- De sleutels, door Mohamed zelf in de omgeving gezet: een voor de modellen en een van
+  de oefenrekening van Trading 212.
+- Een proefmeting op kunstmatige koersen (`python -m halal_ebt.gevoel.proef`): hoeveel
+  tokens kost een aanroep per model en per denkniveau. Daaruit volgen het denkniveau en
+  het maximum aan uitvoer per deelnemer, volgens de regel onder "Deelnemers". Voor
+  Haiku kost dat een paar cent, voor Fable naar verwachting minder dan een dollar, met
+  een harde grens van 3 dollar in de code. Kunstmatige koersen zeggen niets over de
+  markt, dus de proefmeting raakt geen bewijs.
 - De dagelijkse run voor live: waar hij draait, hoe laat, en waar de koers van goud en
   zilver vandaan komt.
 - De databron en de kosten per markt, opnieuw in het logboek met vingerafdrukken.
