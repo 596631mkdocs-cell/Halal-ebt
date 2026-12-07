@@ -16,6 +16,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Iterable
 
 from ..kern import UTC, tijd_naar_tekst, vaste_json
 
@@ -99,14 +100,20 @@ class Kostenteller:
 
     Het kasboek is een bestand met één regel JSON per aanroep. Het wordt alleen
     aangevuld. ``plafond`` is het bedrag in dollar dat een speler per maand mag kosten.
+    ``eenmalig`` noemt de spelers voor wie het plafond niet per maand geldt maar voor
+    alles samen, zoals een arena die één keer draait: wat zij kosten telt op, in welke
+    maand het ook valt.
     """
 
-    def __init__(self, pad: str | Path, plafond: dict[str, float]):
+    def __init__(self, pad: str | Path, plafond: dict[str, float], eenmalig: Iterable[str] = ()):
         for speler, bedrag in plafond.items():
             if bedrag < 0:
                 raise ValueError(f"het plafond van {speler} kan niet negatief zijn")
         self.pad = Path(pad)
         self.plafond = dict(plafond)
+        self.eenmalig = frozenset(eenmalig)
+        if not self.eenmalig <= set(self.plafond):
+            raise ValueError("een eenmalig plafond hoort bij een speler met een plafond")
         self._per_maand: dict[tuple[str, str], float] = {}
         if self.pad.exists():
             with open(self.pad, encoding="utf-8") as bestand:
@@ -115,7 +122,7 @@ class Kostenteller:
                         continue
                     try:
                         post = json.loads(regel)
-                        sleutel = (post["speler"], post["tijd"][:7])
+                        sleutel = self._sleutel(post["speler"], post["tijd"][:7])
                         bedrag = float(post["dollar"])
                     except (ValueError, KeyError, TypeError) as fout:
                         raise ValueError(f"{self.pad}, regel {nummer}: onleesbare post in het kasboek") from fout
@@ -125,9 +132,12 @@ class Kostenteller:
     def _maand(tijd: datetime) -> str:
         return tijd_naar_tekst(tijd)[:7]
 
+    def _sleutel(self, speler: str, maand: str) -> tuple[str, str]:
+        return (speler, "" if speler in self.eenmalig else maand)
+
     def uitgegeven(self, speler: str, tijd: datetime) -> float:
-        """Wat deze speler in de kalendermaand van ``tijd`` al heeft gekost."""
-        return self._per_maand.get((speler, self._maand(tijd)), 0.0)
+        """Wat deze speler in de kalendermaand van ``tijd`` al heeft gekost; bij een eenmalig plafond alles samen."""
+        return self._per_maand.get(self._sleutel(speler, self._maand(tijd)), 0.0)
 
     def ruimte(self, speler: str, tijd: datetime) -> float:
         if speler not in self.plafond:
@@ -135,7 +145,7 @@ class Kostenteller:
         return self.plafond[speler] - self.uitgegeven(speler, tijd)
 
     def mag(self, speler: str, tijd: datetime, hoogstens: float) -> bool:
-        """Past een uitgave van hoogstens dit bedrag nog onder het plafond van deze maand?"""
+        """Past een uitgave van hoogstens dit bedrag nog onder het plafond?"""
         return hoogstens <= self.ruimte(speler, tijd) + 1e-12
 
     def boek(self, speler: str, model: str, tijd: datetime, verbruik: Verbruik, waarvoor: str) -> float:
@@ -156,6 +166,6 @@ class Kostenteller:
             bestand.write(vaste_json(post).decode("utf-8") + "\n")
             bestand.flush()
             os.fsync(bestand.fileno())
-        sleutel = (speler, self._maand(tijd))
+        sleutel = self._sleutel(speler, self._maand(tijd))
         self._per_maand[sleutel] = self._per_maand.get(sleutel, 0.0) + bedrag
         return bedrag

@@ -435,7 +435,15 @@ repository.
 ```
 python -m pip install -e ".[model]"
 python -m halal_ebt.gevoel.proef --uit MAP   # de proefmeting op verzonnen koersen; kost echt geld
+python -m halal_ebt.gevoel.draai voorbereiding --data MAP           # vingerafdrukken en maandbeweging; geen model
+python -m halal_ebt.gevoel.draai geheugentest --data MAP --uit MAP  # kost echt geld
+python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP         # kost echt geld
 ```
+
+De geheugentest en de blinde proef weigeren zolang de deelnemer niet in het logboek staat, of
+zolang de data een andere is dan daar is vastgelegd. De deelnemers met hun model, denkniveau
+en plafonds staan in `gevoel/deelnemers.py`; een test houdt ze gelijk aan de voorregistratie.
+Elke arena die één keer draait heeft een eigen plafond in echt geld.
 
 ## Wat deze opstelling niet kan
 
@@ -470,8 +478,7 @@ python -m halal_ebt.gevoel.proef --uit MAP   # de proefmeting op verzonnen koers
 
 - Een groepstoets voor paren. H2 zakte al in de ontwikkeltoets en had haar niet nodig;
   een volgende regel op een paar wel.
-- De vastlegging van de handelaar op gevoel (wacht op akkoord), de commando's die de
-  geheugentest en de blinde proef op echte koersen draaien, het naspelen met de
+- De vastlegging van de handelaar op gevoel (wacht op akkoord), het naspelen met de
   puntentelling van het duel, en de dagelijkse run voor live.
 - Grenzen op dagverlies en terugval.
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -88,6 +89,10 @@ class Modelkamer:
     één antwoord mag kosten; denken telt daarin mee. ``klok`` geeft het echte moment van
     de aanroep: de kosten vallen in de kalendermaand waarin ze gemaakt zijn, ook als de
     run een oude periode naspeelt.
+
+    Vragen mogen naast elkaar lopen. Een vraag die uitstaat, houdt haar hoogste prijs
+    gereserveerd tot ze is geboekt: zo komen vragen die tegelijk lopen samen nooit boven
+    het plafond uit.
     """
 
     def __init__(
@@ -110,6 +115,8 @@ class Modelkamer:
         self.post = post
         self.max_uitvoer = max_uitvoer
         self._klok = klok if klok is not None else (lambda: datetime.now(UTC))
+        self._slot = threading.Lock()
+        self._uitstaand: list[float] = []  # de hoogste prijs van elke vraag die nu loopt
 
     def beantwoord(self, vraag: Vraag) -> dict:
         """Leg de vraag voor en geef het verslag terug. Er komt altijd één regel per herhaling."""
@@ -130,8 +137,12 @@ class Modelkamer:
             "max_uitvoer": self.max_uitvoer,
             "hoogstens_dollar": hoogstens,
         }
-        if not self.teller.mag(self.post, nu, hoogstens):
-            ruimte = self.teller.ruimte(self.post, nu)
+        with self._slot:
+            ruimte = self.teller.ruimte(self.post, nu) - sum(self._uitstaand)
+            past = self.teller.mag(self.post, nu, hoogstens + sum(self._uitstaand))
+            if past:
+                self._uitstaand.append(hoogstens)
+        if not past:
             geen = {"tekst": None, "verbruik": None, "dollar": 0.0, "opmerking": "niet gevraagd: plafond", "kenmerk": ""}
             return {
                 **verslag,
@@ -139,34 +150,41 @@ class Modelkamer:
                 "dollar": 0.0,
                 "melding": (
                     f"plafond bereikt: deze vraag kan hoogstens {hoogstens:.4f} dollar kosten en "
-                    f"{self.post} heeft deze maand nog {ruimte:.4f} dollar; er is niets gevraagd"
+                    f"{self.post} heeft nog {ruimte:.4f} dollar onder zijn plafond; er is niets gevraagd"
                 ),
             }
 
-        antwoorden = list(self.model.stel(vraag, self.max_uitvoer))
-        if len(antwoorden) != vraag.herhalingen:
-            raise RuntimeError(
-                f"het model gaf {len(antwoorden)} antwoorden op een vraag met {vraag.herhalingen} herhalingen"
-            )
+        try:
+            antwoorden = list(self.model.stel(vraag, self.max_uitvoer))
+        except BaseException:
+            with self._slot:
+                self._uitstaand.remove(hoogstens)
+            raise
         regels, totaal = [], 0.0
-        for nummer, antwoord in enumerate(antwoorden, 1):
-            dollar = self.teller.boek(
-                self.post,
-                self.model.naam,
-                nu,
-                antwoord.verbruik,
-                f"vraag {vraag.afdruk()[:16]}, herhaling {nummer} van {vraag.herhalingen}",
-            )
-            totaal += dollar
-            regels.append(
-                {
-                    "tekst": antwoord.tekst,
-                    "verbruik": antwoord.verbruik.als_dict(),
-                    "dollar": dollar,
-                    "opmerking": antwoord.opmerking,
-                    "kenmerk": antwoord.kenmerk,
-                }
-            )
+        with self._slot:  # boeken en de reservering loslaten in één keer
+            self._uitstaand.remove(hoogstens)
+            if len(antwoorden) != vraag.herhalingen:
+                raise RuntimeError(
+                    f"het model gaf {len(antwoorden)} antwoorden op een vraag met {vraag.herhalingen} herhalingen"
+                )
+            for nummer, antwoord in enumerate(antwoorden, 1):
+                dollar = self.teller.boek(
+                    self.post,
+                    self.model.naam,
+                    nu,
+                    antwoord.verbruik,
+                    f"vraag {vraag.afdruk()[:16]}, herhaling {nummer} van {vraag.herhalingen}",
+                )
+                totaal += dollar
+                regels.append(
+                    {
+                        "tekst": antwoord.tekst,
+                        "verbruik": antwoord.verbruik.als_dict(),
+                        "dollar": dollar,
+                        "opmerking": antwoord.opmerking,
+                        "kenmerk": antwoord.kenmerk,
+                    }
+                )
         return {**verslag, "antwoorden": regels, "dollar": totaal, "melding": ""}
 
 
@@ -183,6 +201,9 @@ class Antwoordenboek:
     is dezelfde als opdracht, dossier en aantal herhalingen gelijk zijn, voor dezelfde
     post, hetzelfde model en hetzelfde maximum aan uitvoer. Een vraag die op het plafond
     stuitte, is niet gesteld en komt niet in het boek.
+
+    Vragen mogen naast elkaar lopen. Komt dezelfde vraag twee keer tegelijk binnen, dan
+    wacht de tweede op het antwoord van de eerste.
     """
 
     def __init__(self, pad: str | Path, kamer: Modelkamer):
@@ -190,6 +211,8 @@ class Antwoordenboek:
         self.kamer = kamer
         self.uit_het_boek = 0  # zo vaak kwam het antwoord in deze run uit het boek
         self._bekend: dict[tuple, dict] = {}
+        self._slot = threading.Lock()
+        self._onderweg: dict[tuple, threading.Event] = {}  # vragen die nu bij het model liggen
         if self.pad.exists():
             with open(self.pad, encoding="utf-8") as bestand:
                 for nummer, regel in enumerate(bestand, 1):
@@ -220,16 +243,29 @@ class Antwoordenboek:
     def beantwoord(self, vraag: Vraag) -> dict:
         """Geef het bewaarde verslag terug, of leg de vraag voor aan de modelkamer en bewaar wat eruit komt."""
         sleutel = (self.kamer.post, self.kamer.model.naam, self.kamer.max_uitvoer, vraag.afdruk(), vraag.herhalingen)
-        if sleutel in self._bekend:
-            self.uit_het_boek += 1
-            return {**self._bekend[sleutel], "uit_het_boek": True}
-        verslag = self.kamer.beantwoord(vraag)
-        if verslag["melding"]:
-            return verslag  # niet gesteld: het plafond hield de vraag tegen
-        self.pad.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.pad, "a", encoding="utf-8", newline="\n") as bestand:
-            bestand.write(vaste_json(verslag).decode("utf-8") + "\n")
-            bestand.flush()
-            os.fsync(bestand.fileno())
-        self._bekend[sleutel] = verslag
-        return verslag
+        while True:
+            with self._slot:
+                if sleutel in self._bekend:
+                    self.uit_het_boek += 1
+                    return {**self._bekend[sleutel], "uit_het_boek": True}
+                ander = self._onderweg.get(sleutel)
+                if ander is None:
+                    klaar = self._onderweg[sleutel] = threading.Event()
+                    break
+            ander.wait()  # dezelfde vraag ligt al bij het model: wacht op dat antwoord
+        try:
+            verslag = self.kamer.beantwoord(vraag)
+            if verslag["melding"]:
+                return verslag  # niet gesteld: het plafond hield de vraag tegen
+            with self._slot:
+                self.pad.parent.mkdir(parents=True, exist_ok=True)
+                with open(self.pad, "a", encoding="utf-8", newline="\n") as bestand:
+                    bestand.write(vaste_json(verslag).decode("utf-8") + "\n")
+                    bestand.flush()
+                    os.fsync(bestand.fileno())
+                self._bekend[sleutel] = verslag
+            return verslag
+        finally:
+            with self._slot:
+                del self._onderweg[sleutel]
+            klaar.set()
