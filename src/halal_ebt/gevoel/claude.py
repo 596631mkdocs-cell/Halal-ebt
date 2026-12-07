@@ -85,16 +85,16 @@ class ClaudeModel:
     def _een(self, vraag: Vraag, max_uitvoer: int) -> Antwoord:
         import anthropic
 
+        dossier = {"type": "text", "text": vraag.dossier}
+        if vraag.herhalingen > 1:
+            # De herhalingen lezen de prompt uit de cache. Een vraag die maar één keer
+            # gesteld wordt, heeft daar niets aan en zou alleen de toeslag betalen.
+            dossier["cache_control"] = {"type": "ephemeral"}
         aanvraag = {
             "model": self.naam,
             "max_tokens": max_uitvoer,
             "system": [{"type": "text", "text": vraag.opdracht}],
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [{"type": "text", "text": vraag.dossier, "cache_control": {"type": "ephemeral"}}],
-                }
-            ],
+            "messages": [{"role": "user", "content": [dossier]}],
         }
         if self.inspanning is not None:
             aanvraag["output_config"] = {"effort": self.inspanning}

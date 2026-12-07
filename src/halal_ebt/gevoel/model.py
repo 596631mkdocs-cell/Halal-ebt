@@ -12,15 +12,21 @@ Het model zelf zit achter één kleine afspraak: een ``naam`` uit de tarieflijst
 ``prompt_tokens(vraag)`` als bovengrens voor de lengte van de prompt, en
 ``stel(vraag, max_uitvoer)`` dat per herhaling één ``Antwoord`` teruggeeft. Daardoor
 werken de tests met een nepmodel en staat de echte aansluiting in een eigen module.
+
+Het ``Antwoordenboek`` staat vóór de modelkamer en bewaart elk verslag op schijf. Een
+vraag die al beantwoord is, wordt nooit opnieuw gesteld: het eerste antwoord geldt.
 """
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Callable
 
-from ..kern import UTC, Vraag, tijd_naar_tekst, vingerafdruk
+from ..kern import UTC, Vraag, tijd_naar_tekst, vaste_json, vingerafdruk
 from .kostenteller import TARIEVEN, Kostenteller, Verbruik, hoogstens_dollar
 
 
@@ -162,3 +168,68 @@ class Modelkamer:
                 }
             )
         return {**verslag, "antwoorden": regels, "dollar": totaal, "melding": ""}
+
+
+class Antwoordenboek:
+    """Bewaart elk verslag van een modelkamer en stelt dezelfde vraag nooit twee keer.
+
+    Een run kan afbreken en later verdergaan, of dezelfde periode nog eens doorlopen. Dan
+    komt een vraag die al gesteld is uit het boek: er wordt niets opnieuw gevraagd en
+    niets opnieuw betaald. Dat is ook een spelregel. Wie een vraag nog eens mag stellen,
+    kan kiezen welk antwoord hem bevalt; hier geldt het eerste, ook als daarin herhalingen
+    zonder antwoord bleven.
+
+    Het boek is een bestand met één verslag per regel en wordt alleen aangevuld. Een vraag
+    is dezelfde als opdracht, dossier en aantal herhalingen gelijk zijn, voor dezelfde
+    post, hetzelfde model en hetzelfde maximum aan uitvoer. Een vraag die op het plafond
+    stuitte, is niet gesteld en komt niet in het boek.
+    """
+
+    def __init__(self, pad: str | Path, kamer: Modelkamer):
+        self.pad = Path(pad)
+        self.kamer = kamer
+        self.uit_het_boek = 0  # zo vaak kwam het antwoord in deze run uit het boek
+        self._bekend: dict[tuple, dict] = {}
+        if self.pad.exists():
+            with open(self.pad, encoding="utf-8") as bestand:
+                for nummer, regel in enumerate(bestand, 1):
+                    if not regel.strip():
+                        continue
+                    try:
+                        verslag = json.loads(regel)
+                        sleutel = self._sleutel_van(verslag)
+                    except (ValueError, KeyError, TypeError) as fout:
+                        raise ValueError(f"{self.pad}, regel {nummer}: onleesbaar verslag in het antwoordenboek") from fout
+                    if sleutel in self._bekend:
+                        raise ValueError(f"{self.pad}, regel {nummer}: deze vraag staat al in het antwoordenboek")
+                    self._bekend[sleutel] = verslag
+
+    @staticmethod
+    def _sleutel_van(verslag: dict) -> tuple:
+        return (
+            verslag["post"],
+            verslag["model"],
+            verslag["max_uitvoer"],
+            verslag["vraag"]["afdruk"],
+            verslag["vraag"]["herhalingen"],
+        )
+
+    def __len__(self) -> int:
+        return len(self._bekend)
+
+    def beantwoord(self, vraag: Vraag) -> dict:
+        """Geef het bewaarde verslag terug, of leg de vraag voor aan de modelkamer en bewaar wat eruit komt."""
+        sleutel = (self.kamer.post, self.kamer.model.naam, self.kamer.max_uitvoer, vraag.afdruk(), vraag.herhalingen)
+        if sleutel in self._bekend:
+            self.uit_het_boek += 1
+            return {**self._bekend[sleutel], "uit_het_boek": True}
+        verslag = self.kamer.beantwoord(vraag)
+        if verslag["melding"]:
+            return verslag  # niet gesteld: het plafond hield de vraag tegen
+        self.pad.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.pad, "a", encoding="utf-8", newline="\n") as bestand:
+            bestand.write(vaste_json(verslag).decode("utf-8") + "\n")
+            bestand.flush()
+            os.fsync(bestand.fileno())
+        self._bekend[sleutel] = verslag
+        return verslag

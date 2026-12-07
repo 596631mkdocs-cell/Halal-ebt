@@ -401,8 +401,9 @@ oordeel van de bewakers en de vingerafdruk van alles wat de strategie tot dan to
 ## De handelaar op gevoel (spoor A)
 
 Spoor A is een taalmodel dat op eigen oordeel handelt. De bouwstenen staan er, maar er is
-nog niets vastgelegd in het logboek en er is nog geen echt model aangeroepen. Het voorstel
-staat in `logboek/voorregistraties/A1-handelaar-op-gevoel.md`.
+nog niets vastgelegd in het logboek. Een echt model is alleen aangeroepen in de
+proefmeting, op verzonnen koersen. De definitieve tekst staat in
+`logboek/voorregistraties/A1-handelaar-op-gevoel.md` en wacht op akkoord.
 
 - **Het model komt nooit bij de data.** De handelaar is een gewone strategie in het proces
   zonder netwerk. Hij geeft geen besluit terug maar een vraag: de vaste opdracht met het
@@ -414,6 +415,18 @@ staat in `logboek/voorregistraties/A1-handelaar-op-gevoel.md`.
   een besluit in het ongunstigste geval niet meer onder het maandplafond, dan wordt er
   niets gevraagd en blijft de positie staan.
 - **Vraag en antwoorden staan in het logbestand**, vóór het besluit.
+- **Elke vraag één keer.** Het antwoordenboek (`gevoel/model.py`) bewaart elk antwoord.
+  Breekt een run af, dan gaat hij verder waar hij was, zonder iets opnieuw te vragen of
+  te betalen.
+- **De geheugentest** (`gevoel/geheugen.py`) vraagt het model zonder gegevens naar de
+  maandsloten van de vier markten en legt die naast de echte. Waar de samenhang
+  wegvalt, ligt de kennisgrens; daaruit volgt de dag waarop naspelen als bewijs begint.
+  De uitslag noemt geen koersen.
+- **De blinde proef** (`gevoel/blind.py`) legt het model stukken grafiek voor zonder
+  naam en zonder datum, en van elk stuk een kopie met geschudde dagrendementen. Ze
+  meet of de gekozen positie samenhangt met de dag erna, op echte stukken wel en op
+  kopieën niet, en of het model de jaren herkent. Welke dagen getrokken worden, volgt
+  uit een zaad dat in de voorregistratie staat.
 
 De echte aansluiting (`gevoel/claude.py`) gebruikt de officiële SDK van Anthropic en leest
 de sleutel uit de omgevingsvariabele `DUEL_CLAUDE_KEY`. Een sleutel hoort nooit in deze
@@ -457,8 +470,9 @@ python -m halal_ebt.gevoel.proef --uit MAP   # de proefmeting op verzonnen koers
 
 - Een groepstoets voor paren. H2 zakte al in de ontwikkeltoets en had haar niet nodig;
   een volgende regel op een paar wel.
-- De vastlegging en de arena's van de handelaar op gevoel (geheugentest, blinde proef,
-  naspelen, live) en de puntentelling van het duel.
+- De vastlegging van de handelaar op gevoel (wacht op akkoord), de commando's die de
+  geheugentest en de blinde proef op echte koersen draaien, het naspelen met de
+  puntentelling van het duel, en de dagelijkse run voor live.
 - Grenzen op dagverlies en terugval.
 
 ## Indeling
@@ -482,7 +496,8 @@ src/halal_ebt/
   kluis.py         de kluisjaren en de ene eindtoets
   zelftest.py      de test van de test
   regels/          H1, H2, C1 en de twee tegenstanders
-  gevoel/          de handelaar op gevoel: opdracht en dossier, formulier, modelkamer, kostenteller
+  gevoel/          de handelaar op gevoel: opdracht en dossier, formulier, modelkamer, kostenteller,
+                   proefmeting, geheugentest en blinde proef
 logboek/           het logboek en de voorregistraties
 onderzoek/         de ijking van de groepstoets op kunstmatige markten
 tests/             de tests

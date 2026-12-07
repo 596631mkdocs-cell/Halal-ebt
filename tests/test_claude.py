@@ -94,6 +94,23 @@ def model_met(antwoord, naam=HAIKU, **opties):
     return ClaudeModel(naam, client=client, **opties), verbinding
 
 
+def test_een_vraag_die_een_keer_gesteld_wordt_gaat_zonder_cache():
+    model, verbinding = model_met(lambda nummer: stroom(GOED), inspanning="medium")
+    antwoorden = model.stel(Vraag(VRAAG.opdracht, VRAAG.dossier, 1), 2000)
+
+    assert len(antwoorden) == 1 and antwoorden[0].tekst == GOED
+    assert verbinding.aanvragen == [
+        {
+            "model": HAIKU,
+            "max_tokens": 2000,
+            "system": [{"type": "text", "text": "de opdracht"}],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "het dossier"}]}],
+            "output_config": {"effort": "medium"},
+            "stream": True,
+        }
+    ]
+
+
 def test_elke_herhaling_is_dezelfde_kale_aanvraag_en_de_eerste_schrijft_de_cache():
     model, verbinding = model_met(
         lambda nummer: stroom(GOED, schrijf=3000) if nummer == 1 else stroom(GOED, lees=3000), inspanning="medium"
