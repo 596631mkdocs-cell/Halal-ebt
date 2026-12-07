@@ -200,3 +200,111 @@ def test_het_kasboek_weigert_een_speler_zonder_plafond_en_een_beschadigd_bestand
     kapot.write_text('{"speler": "speler"}\n', encoding="utf-8")
     with pytest.raises(ValueError, match="onleesbare post"):
         Kostenteller(kapot, {"speler": 1.0})
+
+
+# ------------------------------------------------------------------ de opdracht en het dossier
+
+from datetime import date, timedelta  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from halal_ebt.gevoel.dossier import DAGEN, OPDRACHT, WEKEN, stel_op, vijf_cijfers, weeksloten  # noqa: E402
+
+VOORREGISTRATIE = Path(__file__).resolve().parents[1] / "logboek" / "voorregistraties" / "A1-handelaar-op-gevoel.md"
+
+
+def dagreeks(aantal, begin=date(2022, 1, 3), start=50.0, stap=0.25):
+    """Werkdagen vanaf ``begin`` met een slot dat elke dag ``stap`` oploopt."""
+    reeks, dag, slot = [], begin, start
+    while len(reeks) < aantal:
+        if dag.weekday() < 5:
+            reeks.append((dag, slot))
+            slot += stap
+        dag += timedelta(days=1)
+    return reeks
+
+
+def test_de_opdracht_in_de_code_is_letterlijk_die_uit_de_voorregistratie():
+    tekst = VOORREGISTRATIE.read_text(encoding="utf-8")
+    blok = tekst.split("## De opdracht", 1)[1].split("```", 2)[1].strip("\n")
+    assert blok == OPDRACHT
+
+
+def test_het_formulier_uit_de_opdracht_is_te_lezen_als_het_is_ingevuld():
+    assert all(veld + ":" in OPDRACHT for veld in ("POSITIE", "ZEKERHEID", "REDEN", "WEERLEGGING"))
+
+
+@pytest.mark.parametrize(
+    "waarde, tekst",
+    [(71.3241, "71,324"), (2431.64, "2431,6"), (85432.4, "85432"), (123456.7, "123457"), (100, "100,00"), (0.5, "0,5000")],
+)
+def test_koersen_staan_er_met_vijf_cijfers(waarde, tekst):
+    assert vijf_cijfers(waarde) == tekst
+
+
+def test_een_weekslot_is_het_laatste_slot_van_de_week():
+    reeks = dagreeks(7)  # maandag 3 tot en met dinsdag 11 januari 2022
+    assert weeksloten(reeks) == [reeks[4], reeks[6]]
+
+
+def test_het_dossier_van_een_gewone_dag():
+    reeks = dagreeks(5 * WEKEN + DAGEN + 40)
+    dossier = stel_op(
+        reeks,
+        markt="goud, in euro",
+        kosten_per_kant=0.002,
+        positie=0.4,
+        laatste_besluiten=[(reeks[-2][0], 0.4), (reeks[-3][0], None), (reeks[-4][0], 0.0)],
+        wachtdagen=2,
+    )
+    regels = dossier.split("\n")
+    assert regels[:6] == [
+        "Markt: goud, in euro",
+        f"Vandaag: {reeks[-1][0].isoformat()}",
+        "Kosten: 0,20 procent van elk bedrag dat je koopt of verkoopt.",
+        "Wachttijd: na een koop of verkoop kan de volgende pas 2 handelsdagen later.",
+        "Je positie nu: 40 procent.",
+        f"Je laatste besluiten, nieuw naar oud: {reeks[-2][0]} 40, {reeks[-3][0]} geen besluit, {reeks[-4][0]} 0",
+    ]
+    assert f"Weekslot van de {WEKEN} weken voor de dagkoersen, oud naar nieuw:" in regels
+    assert f"Dagslot van de laatste {DAGEN} handelsdagen, oud naar nieuw:" in regels
+    assert regels[-1] == f"{reeks[-1][0].isoformat()} {vijf_cijfers(reeks[-1][1])}"
+    # De weeksloten houden op waar de dagsloten beginnen: geen dag staat er twee keer in.
+    eerste_dag = reeks[-DAGEN][0]
+    weekregels = regels[regels.index("") + 2 : regels.index("", regels.index("") + 1)]
+    assert len(weekregels) == WEKEN and all(regel[:10] < eerste_dag.isoformat() for regel in weekregels)
+    assert stel_op(reeks, markt="goud, in euro", kosten_per_kant=0.002, positie=0.4, wachtdagen=2) != dossier
+
+
+def test_hetzelfde_zicht_geeft_letter_voor_letter_hetzelfde_dossier():
+    reeks = dagreeks(400)
+    assert stel_op(reeks, markt="x", kosten_per_kant=0.0015) == stel_op(list(reeks), markt="x", kosten_per_kant=0.0015)
+
+
+def test_een_blind_dossier_heeft_geen_naam_geen_datum_en_begint_op_100():
+    reeks = dagreeks(5 * WEKEN + DAGEN + 40, start=2000.0, stap=3.0)
+    dossier = stel_op(reeks, markt=None, kosten_per_kant=0.002, wachtdagen=2)
+    regels = dossier.split("\n")
+    assert regels[:5] == [
+        "Markt: onbekend",
+        f"Vandaag: dag {DAGEN}",
+        "Kosten: 0,20 procent van elk bedrag dat je koopt of verkoopt.",
+        "Je positie nu: 0 procent.",
+        "Je laatste besluiten: geen",
+    ]
+    assert "week 1 100,00" in regels and regels[-1].startswith(f"dag {DAGEN} ")
+    assert "20" + "22" not in dossier and "2023" not in dossier and "Wachttijd" not in dossier
+    # Dezelfde vorm bij een andere prijshoogte: alleen de verhoudingen tellen.
+    tien_keer = [(dag, slot * 10) for dag, slot in reeks]
+    assert stel_op(tien_keer, markt=None, kosten_per_kant=0.002) == dossier
+
+
+def test_een_kort_verleden_geeft_een_korter_dossier_en_fouten_worden_geweigerd():
+    kort = dagreeks(30)
+    dossier = stel_op(kort, markt="ether, in euro", kosten_per_kant=0.0015)
+    assert "Weekslot" not in dossier and "Dagslot van de laatste 30 handelsdagen" in dossier
+    with pytest.raises(ValueError, match="zonder koersen"):
+        stel_op([], markt="x", kosten_per_kant=0.0)
+    with pytest.raises(ValueError, match="oplopen"):
+        stel_op([kort[1], kort[0]], markt="x", kosten_per_kant=0.0)
+    with pytest.raises(ValueError, match="tussen 0 en 1"):
+        stel_op(kort, markt="x", kosten_per_kant=0.0, positie=1.5)
