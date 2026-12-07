@@ -9,7 +9,7 @@ import hulp
 from halal_ebt.gevoel.dossier import OPDRACHT, vijf_cijfers
 from halal_ebt.gevoel.handelaar import Gevoelshandelaar
 from halal_ebt.gevoel.kostenteller import Kostenteller, Verbruik
-from halal_ebt.gevoel.model import Antwoord, Modelkamer, NepModel, schat_tokens
+from halal_ebt.gevoel.model import Antwoord, Modelkamer, NepModel, bovengrens_tokens
 from halal_ebt.kern import UTC, Besluit, Vraag
 from halal_ebt.kunstdata import toevalspad
 from halal_ebt.tijdmachine import StrategieFout, speel
@@ -260,7 +260,8 @@ def test_een_bovengrens_die_net_past_mag_nog(tmp_path):
     teller = Kostenteller(tmp_path / "kasboek.jsonl", {"A1": 1.0})
     modelkamer = Modelkamer(NepModel(HAIKU, lambda vraag, nummer: "x"), teller, "A1", max_uitvoer=1000, klok=lambda: VAST)
     hoogstens = modelkamer.beantwoord(vraag)["hoogstens_dollar"]
-    assert hoogstens == pytest.approx(5 * (schat_tokens(vraag) * 0.125 + 1000 * 0.50) / 1e6)
+    assert hoogstens == pytest.approx(5 * (bovengrens_tokens(vraag) * 0.125 + 1000 * 0.50) / 1e6)
+    assert bovengrens_tokens(Vraag("é", "12", 1)) == 2 + 2 + 100  # bytes, niet tekens
 
     krap = Kostenteller(tmp_path / "krap.jsonl", {"A1": hoogstens})
     modelkamer = Modelkamer(NepModel(HAIKU, lambda vraag, nummer: "x"), krap, "A1", max_uitvoer=1000, klok=lambda: VAST)
@@ -293,6 +294,7 @@ def test_de_modelkamer_boekt_elk_antwoord_tegen_de_lijstprijs(tmp_path):
         "verbruik": {"invoer": 0, "cache_geschreven": 0, "cache_gelezen": 3000, "uitvoer": 2000, "batch": False},
         "dollar": pytest.approx(0.0806),
         "opmerking": "afgekapt",
+        "kenmerk": "",
     }
     assert verslag["vraag"]["dossier"] == "d" and verslag["vraag"]["afdruk"] == Vraag("o", "d", 7).afdruk()
     assert verslag["tijd"] == "2026-12-07T12:00:00Z" and verslag["post"] == "A2"

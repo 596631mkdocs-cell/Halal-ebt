@@ -31,15 +31,17 @@ class Antwoord:
     tekst: str | None
     verbruik: Verbruik = Verbruik()
     opmerking: str = ""
+    kenmerk: str = ""  # het nummer dat de API aan dit antwoord gaf, om het later terug te vinden
 
 
-def schat_tokens(vraag: Vraag) -> int:
-    """Een ruime schatting van de promptlengte: één token per twee tekens.
+def bovengrens_tokens(vraag: Vraag) -> int:
+    """Meer tokens dan dit kan de prompt niet zijn: één token per byte, plus wat de API eromheen zet.
 
     Een dossier is vooral cijfers, en die kosten meer tokens per teken dan gewone tekst.
-    De proefmeting laat zien hoe ruim deze schatting is.
+    Daarom rekent het plafond met deze grens en niet met een gemiddelde. De proefmeting
+    laat zien hoe ruim hij is.
     """
-    return (len(vraag.opdracht) + len(vraag.dossier)) // 2 + 50
+    return len(vraag.opdracht.encode("utf-8")) + len(vraag.dossier.encode("utf-8")) + 100
 
 
 class NepModel:
@@ -57,11 +59,11 @@ class NepModel:
         self.gesteld: list[Vraag] = []
 
     def prompt_tokens(self, vraag: Vraag) -> int:
-        return schat_tokens(vraag)
+        return bovengrens_tokens(vraag)
 
     def stel(self, vraag: Vraag, max_uitvoer: int) -> list[Antwoord]:
         self.gesteld.append(vraag)
-        prompt = self.prompt_tokens(vraag)
+        prompt = (len(vraag.opdracht) + len(vraag.dossier)) // 3  # ongeveer wat een echte prompt telt
         uit = min(self.tokens_uit, max_uitvoer)
         return [
             Antwoord(
@@ -124,7 +126,7 @@ class Modelkamer:
         }
         if not self.teller.mag(self.post, nu, hoogstens):
             ruimte = self.teller.ruimte(self.post, nu)
-            geen = {"tekst": None, "verbruik": None, "dollar": 0.0, "opmerking": "niet gevraagd: plafond"}
+            geen = {"tekst": None, "verbruik": None, "dollar": 0.0, "opmerking": "niet gevraagd: plafond", "kenmerk": ""}
             return {
                 **verslag,
                 "antwoorden": [dict(geen) for _ in range(vraag.herhalingen)],
@@ -156,6 +158,7 @@ class Modelkamer:
                     "verbruik": antwoord.verbruik.als_dict(),
                     "dollar": dollar,
                     "opmerking": antwoord.opmerking,
+                    "kenmerk": antwoord.kenmerk,
                 }
             )
         return {**verslag, "antwoorden": regels, "dollar": totaal, "melding": ""}
