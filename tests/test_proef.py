@@ -5,7 +5,8 @@ from datetime import datetime
 import pytest
 
 from halal_ebt.gevoel.dossier import DAGEN, WEKEN
-from halal_ebt.gevoel.model import NepModel
+from halal_ebt.gevoel.kostenteller import Verbruik
+from halal_ebt.gevoel.model import Antwoord, NepModel
 from halal_ebt.gevoel.proef import DEELNEMERS, Deelnemer, meet, proefdossiers, samenvatting
 from halal_ebt.kern import UTC
 
@@ -92,6 +93,52 @@ def test_een_niveau_zonder_geldige_formulieren_past_niet_ook_al_is_het_betaalbaa
         (0, 10, True, False, False)
     ] * 2
     assert uitslag["gekozen"] is None
+
+
+class Hapert:
+    """Een model waarvan de API bij sommige herhalingen niet antwoordt, zoals bij een limiet."""
+
+    def __init__(self, naam: str, valt_uit: set[int]):
+        self.naam = naam
+        self._echt = NepModel(naam, lambda vraag, nummer: GOED, tokens_uit=400)
+        self._valt_uit = valt_uit
+
+    def prompt_tokens(self, vraag):
+        return self._echt.prompt_tokens(vraag)
+
+    def stel(self, vraag, max_uitvoer):
+        return [
+            Antwoord(None, Verbruik(), "geen antwoord: RateLimitError (429)") if nummer in self._valt_uit else antwoord
+            for nummer, antwoord in enumerate(self._echt.stel(vraag, max_uitvoer))
+        ]
+
+
+def test_een_aanroep_zonder_antwoord_van_de_api_telt_niet_als_ongeldig_formulier(tmp_path):
+    gevraagd = []
+
+    def maak(model, inspanning):
+        gevraagd.append(inspanning)
+        return Hapert(model, valt_uit={3, 4})
+
+    uitslag = meet(DEELNEMERS[0], maak, tmp_path / "kasboek.jsonl", klok=lambda: VAST)
+    # Zes van de tien formulieren zijn geldig. Dat is niet te weinig: de andere vier zijn nooit beantwoord.
+    (niveau,) = uitslag["niveaus"]
+    assert (niveau["aanroepen"], niveau["uitgevallen"], niveau["geldig"]) == (10, 4, 6)
+    assert niveau["bruikbaar"] and not niveau["volledig"] and not niveau["past"]
+    assert niveau["uitvoer_hoogste"] == 400 and niveau["afgekapt"] == 0
+    # De ladder gaat niet omlaag op grond van een storing, en er wordt niets gekozen.
+    assert gevraagd == ["medium"] and uitslag["gekozen"] is None
+    assert uitslag["afgebroken"].startswith("4 van de 10 aanroepen op niveau medium kregen geen antwoord")
+    assert "4 zonder antwoord van de API" in samenvatting(uitslag)
+
+
+def test_valt_elke_aanroep_uit_dan_is_er_niets_gemeten(tmp_path):
+    uitslag = meet(FABLE, lambda model, inspanning: Hapert(model, valt_uit={0, 1, 2, 3, 4}), tmp_path / "k.jsonl", klok=lambda: VAST)
+    (niveau,) = uitslag["niveaus"]
+    assert (niveau["aanroepen"], niveau["uitgevallen"], niveau["geldig"]) == (5, 5, 0)
+    assert not niveau["bruikbaar"] and not niveau["past"] and uitslag["gekozen"] is None
+    assert niveau["prompt_tokens_hoogste"] == 0 and niveau["uitvoer_gemiddeld"] == 0.0
+    assert uitslag["uitgegeven_dollar"] == 0.0
 
 
 def test_zonder_sleutel_begint_de_meting_niet(tmp_path, monkeypatch, capsys):

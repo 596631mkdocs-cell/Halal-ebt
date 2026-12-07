@@ -87,6 +87,11 @@ def proefdossiers(aantal: int) -> list[str]:
     return dossiers
 
 
+def _uitgevallen(antwoord: dict) -> bool:
+    """Kwam er van de API zelf geen antwoord? Dat is iets anders dan een model dat het formulier niet invult."""
+    return antwoord["tekst"] is None and antwoord["opmerking"].startswith("geen antwoord")
+
+
 def _maat_voor_uitvoer(hoogste: int) -> int:
     """Het maximum aan uitvoer om vast te leggen: twee keer het hoogste dat gemeten is, naar boven op 500."""
     return max(1000, math.ceil(2 * hoogste / 500) * 500)
@@ -134,26 +139,37 @@ def meet(
             break
 
         antwoorden = [antwoord for besluit in besluiten for antwoord in besluit["antwoorden"]]
-        verbruik = [antwoord["verbruik"] for antwoord in antwoorden]
+        # Een aanroep waarop de API zelf niet antwoordde (storing, drukte, limiet) zegt niets over
+        # het model. Hij telt niet mee in de cijfers van dit niveau, en een niveau waarin dat
+        # gebeurde is onvolledig gemeten: de ladder gaat dan niet verder omlaag.
+        uitgevallen = sum(_uitgevallen(antwoord) for antwoord in antwoorden)
+        if uitgevallen and not afgebroken:
+            afgebroken = (
+                f"{uitgevallen} van de {len(antwoorden)} aanroepen op niveau {inspanning} kregen geen antwoord van "
+                "de API (storing of limiet); meet opnieuw, zo nodig met --tegelijk 1"
+            )
+        verbruik = [antwoord["verbruik"] for antwoord in antwoorden if not _uitgevallen(antwoord)]
         prompts = [v["invoer"] + v["cache_geschreven"] + v["cache_gelezen"] for v in verbruik]
         per_besluit = sum(besluit["dollar"] for besluit in besluiten) / len(besluiten)
         per_maand = per_besluit * BESLUITEN_PER_MAAND
-        hoogste_uitvoer = max(v["uitvoer"] for v in verbruik)
+        hoogste_uitvoer = max((v["uitvoer"] for v in verbruik), default=0)
         niveau = {
             "inspanning": inspanning,
-            "volledig": not afgebroken,  # een niveau dat op het proefplafond strandde, telt niet voor de keuze
+            # Een niveau dat op het proefplafond strandde of waarin aanroepen uitvielen, telt niet voor de keuze.
+            "volledig": not afgebroken,
             "aanroepen": len(antwoorden),
+            "uitgevallen": uitgevallen,
             "geldig": sum(antwoord["geldig"] for antwoord in antwoorden),
             "uit_de_cache": sum(v["cache_gelezen"] > 0 for v in verbruik),
-            "prompt_tokens_hoogste": max(prompts),
+            "prompt_tokens_hoogste": max(prompts, default=0),
             "bovengrens_tokens_laagste": min(besluit["bovengrens_tokens"] for besluit in besluiten),
             # Het plafond rekent met die bovengrens. Is een echte prompt langer, dan klopt de grens niet.
             "bovengrens_houdt": all(
                 v["invoer"] + v["cache_geschreven"] + v["cache_gelezen"] <= besluit["bovengrens_tokens"]
                 for besluit in besluiten
-                for v in (antwoord["verbruik"] for antwoord in besluit["antwoorden"])
+                for v in (antwoord["verbruik"] for antwoord in besluit["antwoorden"] if not _uitgevallen(antwoord))
             ),
-            "uitvoer_gemiddeld": sum(v["uitvoer"] for v in verbruik) / len(verbruik),
+            "uitvoer_gemiddeld": sum(v["uitvoer"] for v in verbruik) / len(verbruik) if verbruik else 0.0,
             "uitvoer_hoogste": hoogste_uitvoer,
             "afgekapt": sum(v["uitvoer"] >= max_uitvoer for v in verbruik),
             "dollar_per_besluit": per_besluit,
@@ -168,8 +184,9 @@ def meet(
             niveau["max_uitvoer_voorstel"],
             HERHALINGEN,
         )
-        niveau["bruikbaar"] = niveau["geldig"] >= GELDIG * niveau["aanroepen"]
-        niveau["past"] = niveau["betaalbaar"] and niveau["bruikbaar"]
+        beantwoord = niveau["aanroepen"] - uitgevallen
+        niveau["bruikbaar"] = beantwoord > 0 and niveau["geldig"] >= GELDIG * beantwoord
+        niveau["past"] = niveau["volledig"] and niveau["betaalbaar"] and niveau["bruikbaar"]
         niveaus.append(niveau)
         if afgebroken:
             break
@@ -193,7 +210,8 @@ def samenvatting(uitslag: dict) -> str:
     regels = [f"{uitslag['speler']} ({uitslag['model']}), plafond {uitslag['maandplafond_dollar']:.2f} dollar per maand:"]
     for niveau in uitslag["niveaus"]:
         regels.append(
-            f"  {niveau['inspanning']:<7} {niveau['geldig']}/{niveau['aanroepen']} geldig, "
+            f"  {niveau['inspanning']:<7} {niveau['geldig']}/{niveau['aanroepen']} geldig"
+            f"{', ' + str(niveau['uitgevallen']) + ' zonder antwoord van de API' if niveau['uitgevallen'] else ''}, "
             f"prompt {niveau['prompt_tokens_hoogste']} tokens (bovengrens {niveau['bovengrens_tokens_laagste']}), "
             f"uitvoer gemiddeld {niveau['uitvoer_gemiddeld']:.0f} en hoogstens {niveau['uitvoer_hoogste']}, "
             f"{niveau['dollar_per_besluit']:.4f} dollar per besluit, {niveau['dollar_per_maand']:.2f} per maand: "
@@ -213,6 +231,9 @@ def main(argumenten: list[str] | None = None) -> int:
     lezer.add_argument("--uit", required=True, help="map voor proef.json en het kasboek van de meting")
     lezer.add_argument("--alleen", choices=[deelnemer.speler for deelnemer in DEELNEMERS], help="meet één deelnemer")
     lezer.add_argument("--koers", type=float, default=DOLLAR_PER_EURO, help="dollar per euro")
+    lezer.add_argument(
+        "--tegelijk", type=int, default=4, help="hoeveel herhalingen tegelijk lopen na de eerste (1 = een voor een)"
+    )
     keuze = lezer.parse_args(argumenten)
 
     uit = Path(keuze.uit)
@@ -224,7 +245,7 @@ def main(argumenten: list[str] | None = None) -> int:
         try:
             uitslag = meet(
                 deelnemer,
-                lambda model, inspanning: ClaudeModel(model, inspanning=inspanning),
+                lambda model, inspanning: ClaudeModel(model, inspanning=inspanning, tegelijk=keuze.tegelijk),
                 uit / "kasboek-proef.jsonl",
                 dollar_per_euro=keuze.koers,
             )
