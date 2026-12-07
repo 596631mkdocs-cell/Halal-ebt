@@ -15,7 +15,7 @@ import os
 import sys
 import traceback
 
-from .kern import Besluit, vaste_json
+from .kern import Besluit, Vraag, vaste_json
 
 _VERBODEN = (
     "socket.",  # geen netwerk
@@ -76,6 +76,14 @@ def werker(verbinding, pad: str, instellingen: dict, verboden_paden: list[str]) 
             if not bericht:  # een leeg bericht betekent: klaar
                 break
             besluit = strategie.beslis(json.loads(bericht))
+            if isinstance(besluit, Vraag):
+                # De strategie mag het netwerk niet op. Ze geeft haar vraag terug aan de
+                # tijdmachine en krijgt alleen de antwoorden te zien.
+                verbinding.send_bytes(vaste_json({"vraag": besluit.als_dict()}))
+                antwoord = verbinding.recv_bytes()
+                if not antwoord:
+                    break
+                besluit = strategie.verwerk_antwoorden(json.loads(antwoord)["antwoorden"])
             if not isinstance(besluit, Besluit):
                 raise TypeError(f"beslis() moet een Besluit teruggeven, kreeg {type(besluit).__name__}")
             verbinding.send_bytes(vaste_json({"besluit": besluit.als_dict()}))
