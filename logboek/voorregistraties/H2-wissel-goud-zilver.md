@@ -1,9 +1,9 @@
 # H2: wisselen tussen goud en zilver op hun verhouding
 
-Concept van 6 december 2026 (UTC). Deze tekst staat nog niet in het logboek en er is nog
-niets getest. Vastleggen gebeurt pas na akkoord van Mohamed, en vóór de eerste test.
-Aanpassen kan daarna alleen met een nieuwe regel in het logboek, en alleen vóór de
-eerste test.
+Vastgelegd op 6 december 2026 (UTC), na akkoord van Mohamed en vóór de eerste test van
+deze regel. De koersen van goud en zilver lagen er al, van de toets van H1; wat daardoor
+al bekend was, staat onder "Wat telt als bewijs".
+Aanpassen kan alleen met een nieuwe regel in het logboek, en alleen vóór de eerste test.
 
 ## Bronnen
 
@@ -132,6 +132,10 @@ tegelijk toetst, houdt altijd een winnaar over.
 - Ik weet in grote lijnen hoe goud en zilver zich sinds 2012 hebben gedragen, ook in de
   kluisperiode: zilver steeg in 2025 veel harder dan goud. Of dat deze regel helpt of
   hindert, weet ik niet. Hij stapt uit zilver zodra zilver is ingelopen.
+- Vóór het vastleggen is op de echte koersen alleen nagegaan of de datums alle perioden
+  dekken en op welke maandeinden een metaal geen koers heeft. De regel heeft er niet op
+  gedraaid, en er is geen verhouding, signaal of rendement van berekend of bekeken. De
+  hele toets is wel gerepeteerd, op kunstmatige koersen en op een kopie van het logboek.
 - 2012 tot en met 2022: ontwikkelperiode. Telt als poort, niet als schoon bewijs.
 - 2023 tot en met 2026: de kluis. Eén toets, voor de hoofdvariant. Door de punten
   hierboven is ook de kluis voor deze regel geen volledig schoon bewijs.

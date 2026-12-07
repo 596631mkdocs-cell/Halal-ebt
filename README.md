@@ -5,13 +5,13 @@ stap door het verleden laat lopen zonder dat ze de toekomst kan zien, en een log
 waarin elk idee vastligt voordat het getest wordt.
 
 **Stand van zaken.** De tijdmachine, het bewijs dat ze niet vooruitkijkt, het logboek en
-de toets met de zes eisen staan. Twee handelsregels zijn in het logboek vastgelegd, H1 en
-C1. C1 is op 5 december 2026 op echte koersen getoetst en gezakt, voor bitcoin en voor
-ether (eis 2, 3 en 5). H1 is op 6 december 2026 getoetst en gezakt, voor goud en voor
-zilver (eis 2, 3 en 5); de groepstoets voor eis 1 is daardoor niet gedraaid. Beide regels
-zijn daarmee weerlegd en hun kluis blijft dicht. Een derde regel, H2, staat klaar als
-concept: wisselen tussen goud en zilver op hun verhouding. Zijn voorregistratie is
-geschreven maar nog niet vastgelegd, en er is niets mee getest. Er zit geen koersdata in
+de toets met de zes eisen staan. Drie handelsregels zijn in het logboek vastgelegd en op
+echte koersen getoetst: C1, H1 en H2. Alle drie zijn gezakt op eis 2, 3 en 5. C1 op 5
+december 2026, voor bitcoin en voor ether. H1 op 6 december 2026, voor goud en voor
+zilver; de groepstoets voor eis 1 is daardoor niet gedraaid. H2, wisselen tussen goud en
+zilver op hun verhouding, ook op 6 december 2026: over 2012 tot en met 2022 maakte de
+regel 7 procent tegen 32 procent voor goud vasthouden, en hij won 1 van de 9 vensters. De
+drie regels zijn daarmee weerlegd en hun kluis blijft dicht. Er zit geen koersdata in
 deze repository.
 
 Opnieuw draaien kan niet: elke poging staat met haar uitkomst in het logboek. Wie de data
@@ -91,7 +91,7 @@ Vastgelegd op 3 december 2026:
 
 De verwachting staat er ook in, en die is voor allebei laag.
 
-Als concept, nog niet vastgelegd en nog niet getest:
+Vastgelegd op 6 december 2026:
 
 - [H2](logboek/voorregistraties/H2-wissel-goud-zilver.md): wisselen tussen goud en zilver
   op hun verhouding, naar een regel van CXO Advisory. De wetenschappelijke literatuur
@@ -185,12 +185,12 @@ als één naam: `"goud/zilver"`. Voor de toets verandert er dan dit:
   de literatuur vindt dat de band tussen goud en zilver komt en gaat, en zes gewonnen
   vensters op een rij zijn dan nog maar één goede periode.
 - **Eis 1 staat open.** De groepstoets hieronder laat een regel op elk instrument apart
-  spelen en past niet op een paar. Een groepstoets voor paren komt er alleen als H2 de
-  rest van de ontwikkeltoets haalt, en ligt dan vast voordat ze draait. Tot er een oordeel
-  is, blijft de kluis dicht.
+  spelen en past niet op een paar. Een groepstoets voor paren zou er alleen komen als H2
+  de rest van de ontwikkeltoets haalde, en zou dan vastliggen voordat ze draait. H2 zakte
+  op eis 2, 3 en 5, dus ze is niet gebouwd en de kluis blijft dicht.
 
 ```bash
-PYTHONPATH=src python -m halal_ebt.toets H2 data    # pas na het vastleggen van H2
+PYTHONPATH=src python -m halal_ebt.toets H2 data
 ```
 
 ## Eis 1 voor een trage regel: de groepstoets
@@ -429,8 +429,8 @@ oordeel van de bewakers en de vingerafdruk van alles wat de strategie tot dan to
 
 ## Wat er nog niet is
 
-- Een groepstoets voor paren, voor eis 1 van H2. Die komt er alleen als H2 de rest van de
-  ontwikkeltoets haalt.
+- Een groepstoets voor paren. H2 zakte al in de ontwikkeltoets en had haar niet nodig;
+  een volgende regel op een paar wel.
 - De handelaar op gevoel (spoor A) en de puntentelling van het duel.
 - Grenzen op dagverlies en terugval.
 
