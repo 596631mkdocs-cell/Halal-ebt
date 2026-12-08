@@ -400,10 +400,11 @@ oordeel van de bewakers en de vingerafdruk van alles wat de strategie tot dan to
 
 ## De handelaar op gevoel (spoor A)
 
-Spoor A is een taalmodel dat op eigen oordeel handelt. De bouwstenen staan er, maar er is
-nog niets vastgelegd in het logboek. Een echt model is alleen aangeroepen in de
-proefmeting, op verzonnen koersen. De definitieve tekst staat in
-`logboek/voorregistraties/A1-handelaar-op-gevoel.md` en wacht op akkoord.
+Spoor A is een taalmodel dat op eigen oordeel handelt. De tekst staat in
+`logboek/voorregistraties/A1-handelaar-op-gevoel.md` en ligt sinds 8 december 2026 vast
+in het logboek, voor twee deelnemers: A1 (de speler) en A2 (de meetlat). Tot die dag was
+een echt model alleen aangeroepen in de proefmeting, op verzonnen koersen. De volgorde
+daarna ligt vast: geheugentest, blinde proef, naspelen en live op papier.
 
 - **Het model komt nooit bij de data.** De handelaar is een gewone strategie in het proces
   zonder netwerk. Hij geeft geen besluit terug maar een vraag: de vaste opdracht met het
@@ -478,8 +479,8 @@ Elke arena die één keer draait heeft een eigen plafond in echt geld.
 
 - Een groepstoets voor paren. H2 zakte al in de ontwikkeltoets en had haar niet nodig;
   een volgende regel op een paar wel.
-- De vastlegging van de handelaar op gevoel (wacht op akkoord), het naspelen met de
-  puntentelling van het duel, en de dagelijkse run voor live.
+- Het naspelen van de handelaar op gevoel met de puntentelling van het duel, en de
+  dagelijkse run voor live.
 - Grenzen op dagverlies en terugval.
 
 ## Indeling
