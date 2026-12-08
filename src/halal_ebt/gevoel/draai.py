@@ -6,7 +6,7 @@ plafonds en schrijft de uitslag weg.
 
     python -m halal_ebt.gevoel.draai voorbereiding --data MAP
     python -m halal_ebt.gevoel.draai geheugentest --data MAP --uit MAP
-    python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP
+    python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP [--minuten N]
 
 ``voorbereiding`` roept geen model aan. Ze rekent uit wat vóór de eerste meting het
 logboek in gaat: de vingerafdruk van de data, de maandbeweging per markt en de
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -41,6 +42,8 @@ from .samenvoegen import HERHALINGEN
 ONDERWERP = "data van de geheugentest en de blinde proef"
 STORING_OP_RIJ = 3  # zoveel vragen achter elkaar zonder antwoord van de API, en de run stopt
 TEGELIJK = 4  # zoveel vragen van de blinde proef lopen naast elkaar
+TIJD_OM = "de tijd voor deze run is om"  # zo begint de reden als een run op zijn tijdslimiet stopt
+VOORTGANG = 200  # na zoveel vragen komt er een regel over de voortgang
 
 Sloten = Mapping[str, Sequence[tuple[date, float]]]
 
@@ -230,18 +233,34 @@ def _zonder_antwoord(verslag: dict) -> bool:
     )
 
 
-def vul(boek: Antwoordenboek, lijst: Sequence[Vraag], tegelijk: int = TEGELIJK) -> str:
+def vul(
+    boek: Antwoordenboek,
+    lijst: Sequence[Vraag],
+    tegelijk: int = TEGELIJK,
+    *,
+    minuten: float | None = None,
+    klok: Callable[[], float] = time.monotonic,
+    meld: Callable[[str], None] | None = None,
+) -> str:
     """Stel de vragen in volgorde, een paar naast elkaar, en bewaar elk antwoord in het boek.
 
     Geeft de reden terug als er gestopt is, anders een lege tekst. Er wordt gestopt als
     het plafond een vraag tegenhoudt, of als een aantal vragen achter elkaar geen antwoord
     krijgt van de API: dan hapert er iets, en elke vraag die dan nog gesteld wordt is een
     vraag kwijt, want een vraag wordt maar één keer gesteld. Wat al liep, loopt uit.
+
+    Met ``minuten`` begint er na die tijd geen nieuwe vraag meer. Zo stopt een lange run
+    netjes vóór iets hem van buiten afbreekt: een vraag die halverwege wordt afgebroken, is
+    wel betaald maar staat niet in het boek. ``meld`` krijgt af en toe een regel over de
+    voortgang, zonder iets uit de antwoorden.
     """
     if tegelijk < 1:
         raise ValueError("tegelijk is minstens 1")
+    if minuten is not None and not minuten > 0:
+        raise ValueError("minuten is meer dan nul")
+    eind = None if minuten is None else klok() + 60.0 * minuten
     wachtrij = iter(lijst)
-    reden, op_rij = "", 0
+    reden, op_rij, klaar, laatste = "", 0, 0, ""
     with ThreadPoolExecutor(max_workers=tegelijk) as groep:
         lopend = set()
 
@@ -256,17 +275,23 @@ def vul(boek: Antwoordenboek, lijst: Sequence[Vraag], tegelijk: int = TEGELIJK) 
             af, lopend = wait(lopend, return_when=FIRST_COMPLETED)
             for taak in af:
                 verslag = taak.result()
+                klaar += 1
                 if verslag["melding"]:
                     reden = reden or verslag["melding"]
                 elif _zonder_antwoord(verslag):
                     op_rij += 1
+                    laatste = str(verslag["antwoorden"][0]["opmerking"])
                     if op_rij >= STORING_OP_RIJ:
                         reden = reden or (
-                            f"{op_rij} vragen achter elkaar kregen geen antwoord van de API (storing of limiet); "
+                            f"{op_rij} vragen achter elkaar kregen geen antwoord van de API ({laatste}); "
                             "draai later opnieuw, dan gaat de proef verder waar ze was"
                         )
                 else:
                     op_rij = 0
+                if meld is not None and klaar % VOORTGANG == 0:
+                    meld(f"{klaar} van de {len(lijst)} vragen zijn langs geweest; {len(boek)} staan in het boek")
+                if not reden and eind is not None and klok() >= eind:
+                    reden = f"{TIJD_OM} ({minuten:g} minuten); draai opnieuw, dan gaat de proef verder waar ze was"
                 if not reden:
                     volgende()
     return reden
@@ -279,6 +304,8 @@ def draai_blind(
     maak_model: Callable[[Deelnemer], object],
     *,
     tegelijk: int = TEGELIJK,
+    minuten: float | None = None,
+    meld: Callable[[str], None] | None = None,
     per_markt: int = blind.PER_MARKT,
     vijf_keer: int = blind.VIJF_KEER,
     klok: Callable[[], datetime] | None = None,
@@ -297,7 +324,7 @@ def draai_blind(
     kamer = Modelkamer(maak_model(deelnemer), teller, post, max_uitvoer=deelnemer.max_uitvoer, klok=klok)
     boek = Antwoordenboek(uit / f"boek-blind-{deelnemer.naam}.jsonl", kamer)
     lijst = vragen(klaar)
-    reden = vul(boek, lijst, tegelijk)
+    reden = vul(boek, lijst, tegelijk, minuten=minuten, meld=meld)
     if reden:
         proef = {"afgebroken": reden, "regels": [], "uitslag": None}
         samenvatting = (
@@ -343,6 +370,9 @@ def _hoofd(argumenten: list[str] | None = None) -> int:
     lezer.add_argument("--logboek", default="logboek/logboek.jsonl")
     lezer.add_argument("--deelnemer", action="append", choices=sorted(DEELNEMERS), help="standaard allebei")
     lezer.add_argument("--tegelijk", type=int, default=TEGELIJK, help="vragen van de blinde proef naast elkaar")
+    lezer.add_argument(
+        "--minuten", type=float, help="blinde proef: na zoveel minuten begint er geen nieuwe vraag meer (exitcode 3)"
+    )
     keuze = lezer.parse_args(argumenten)
 
     euro, dollar = laad_euro(keuze.data), laad_dollar(keuze.data)
@@ -369,8 +399,18 @@ def _hoofd(argumenten: list[str] | None = None) -> int:
             print(verslag["samenvatting"], flush=True)
         return 1 if any(verslag["afgebroken"] for verslag in verslagen.values()) else 0
 
-    verslag = draai_blind(A1, euro, keuze.uit, _echt_model, tegelijk=keuze.tegelijk)
+    verslag = draai_blind(
+        A1,
+        euro,
+        keuze.uit,
+        _echt_model,
+        tegelijk=keuze.tegelijk,
+        minuten=keuze.minuten,
+        meld=lambda regel: print(regel, flush=True),
+    )
     print(verslag["samenvatting"], flush=True)
+    if verslag["afgebroken"].startswith(TIJD_OM):
+        return 3  # netjes gestopt op de tijdslimiet: opnieuw draaien gaat verder
     return 1 if verslag["afgebroken"] else 0
 
 

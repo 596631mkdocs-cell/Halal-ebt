@@ -19,6 +19,7 @@ from halal_ebt.gevoel.dossier import OPDRACHT
 from halal_ebt.gevoel.draai import (
     ONDERWERP,
     STORING_OP_RIJ,
+    TIJD_OM,
     Geweigerd,
     afdruk_van_stukken,
     draai_blind,
@@ -191,8 +192,38 @@ def test_hapert_de_api_dan_stopt_het_vullen_na_een_paar_vragen(tmp_path):
     boek, _ = boek_met(model, tmp_path)
     reden = vul(boek, VRAGEN, tegelijk=2)
     assert f"{STORING_OP_RIJ} vragen achter elkaar kregen geen antwoord van de API" in reden
+    assert "geen antwoord: RateLimitError (429)" in reden  # de laatste melding van de API staat erbij
     assert 10 + STORING_OP_RIJ <= model.gesteld <= 10 + STORING_OP_RIJ + 2  # wat al liep, loopt uit
     assert len(boek) == model.gesteld  # ook een vraag zonder antwoord is gesteld en staat in het boek
+
+
+def test_is_de_tijd_om_dan_begint_er_geen_nieuwe_vraag_en_gaat_een_volgende_run_verder(tmp_path):
+    model = NepModel(A1.model, traag, tokens_uit=500)
+    boek, _ = boek_met(model, tmp_path)
+    tikken = iter(range(0, 100_000, 30))  # elke blik op de klok is een halve minuut later
+    regels = []
+    reden = vul(boek, VRAGEN, tegelijk=3, minuten=10, klok=lambda: float(next(tikken)), meld=regels.append)
+    assert reden.startswith(TIJD_OM) and "10 minuten" in reden
+    gesteld = len(model.gesteld)
+    assert 18 <= gesteld <= 24 and len(boek) == gesteld  # wat al liep, is uitgelopen en staat in het boek
+
+    assert vul(boek, VRAGEN, tegelijk=3, meld=regels.append) == ""  # zonder limiet gaat de run verder waar hij was
+    assert len(model.gesteld) == len(boek) == 96
+    assert regels == []  # onder de 200 vragen per run komt er geen regel over de voortgang
+    with pytest.raises(ValueError, match="minuten"):
+        vul(boek, VRAGEN, minuten=0)
+
+
+def test_de_voortgang_noemt_alleen_aantallen(tmp_path):
+    model = NepModel(A1.model, lambda vraag, nummer: FORMULIER.format(positie=50), tokens_uit=500)
+    boek, _ = boek_met(model, tmp_path)
+    regels = []
+    lijst = VRAGEN * 5  # dezelfde vragen komen na de eerste keer uit het boek
+    assert vul(boek, lijst, tegelijk=4, meld=regels.append) == ""
+    assert regels == [
+        "200 van de 480 vragen zijn langs geweest; 96 staan in het boek",
+        "400 van de 480 vragen zijn langs geweest; 96 staan in het boek",
+    ]
 
 
 # ------------------------------------------------------------------ de blinde proef
