@@ -86,9 +86,11 @@ class Modelkamer:
 
     ``post`` is de naam waaronder de kosten geboekt worden en waarvoor het plafond geldt,
     bijvoorbeeld de speler in het duel. ``max_uitvoer`` is het grootste aantal tokens dat
-    één antwoord mag kosten; denken telt daarin mee. ``klok`` geeft het echte moment van
-    de aanroep: de kosten vallen in de kalendermaand waarin ze gemaakt zijn, ook als de
-    run een oude periode naspeelt.
+    één antwoord mag kosten; denken telt daarin mee. ``klok`` geeft het moment waarop de
+    kosten geboekt worden, en dus de kalendermaand waarvoor het plafond geldt. Zonder klok
+    is dat het echte moment van de aanroep, zoals bij live en bij de arena's die één keer
+    draaien. Wie een oude periode naspeelt, geeft de klok van de nagespeelde wereld mee:
+    het maandplafond geldt dan per nagespeelde maand, zoals de voorregistratie zegt.
 
     Vragen mogen naast elkaar lopen. Een vraag die uitstaat, houdt haar hoogste prijs
     gereserveerd tot ze is geboekt: zo komen vragen die tegelijk lopen samen nooit boven

@@ -1,18 +1,21 @@
-"""De commando's die de geheugentest en de blinde proef op echte koersen draaien.
+"""De commando's die de arena's van de handelaar op gevoel op echte koersen draaien.
 
-Hier komen de echte data, het echte model en het logboek samen. De modules ``geheugen``
-en ``blind`` rekenen alleen. Dit bestand leest de koersbestanden, bewaakt de eenmalige
-plafonds en schrijft de uitslag weg.
+Hier komen de echte data, het model en het logboek samen. De modules ``geheugen``,
+``oefenen`` en ``blind`` rekenen alleen. Dit bestand leest de koersbestanden, bewaakt de
+eenmalige plafonds en schrijft de uitslag weg.
 
     python -m halal_ebt.gevoel.draai voorbereiding --data MAP
     python -m halal_ebt.gevoel.draai geheugentest --data MAP --uit MAP
+    python -m halal_ebt.gevoel.draai oefenen --data MAP --uit MAP
     python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP [--minuten N]
 
 ``voorbereiding`` roept geen model aan. Ze rekent uit wat vóór de eerste meting het
 logboek in gaat: de vingerafdruk van de data, de maandbeweging per markt en de
-vingerafdruk van de getrokken stukken. De andere twee kosten echt geld. Ze weigeren
-zolang de deelnemer niet in het logboek staat, of zolang de data een andere is dan daar
-is vastgelegd: eerst opschrijven, dan meten.
+vingerafdruk van de getrokken stukken. ``oefenen`` roept ook geen model aan: de handelaar
+speelt een oud jaar na met een nepmodel, en het verslag bevat alleen aantallen en
+controles. De geheugentest en de blinde proef kosten echt geld. Alle drie weigeren zolang
+de deelnemer niet in het logboek staat, of zolang de data een andere is dan daar is
+vastgelegd: eerst opschrijven, dan meten.
 
 In wat hier wordt afgedrukt en weggeschreven staat van de jaren na de ontwikkelperiode
 geen enkele koers. De antwoorden van het model staan alleen in het antwoordenboek; dat
@@ -32,7 +35,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 from .. import laders
 from ..kern import UTC, Koers, Vraag, vaste_json, vingerafdruk
 from ..logboek import Logboek
-from . import blind, geheugen
+from . import blind, geheugen, markten, oefenen
 from .deelnemers import A1, BLIND, DEELNEMERS, GEHEUGENTEST, MAX_UITVOER_GEHEUGENTEST, Deelnemer
 from .dossier import OPDRACHT
 from .kostenteller import Kostenteller
@@ -165,6 +168,22 @@ def vastgelegde_keuze(logboek: Logboek, nu: dict, deelnemers: Iterable[Deelnemer
     for deel in ("bestanden", "stukken"):
         if keuze.get(deel) != nu[deel]:
             raise Geweigerd(f"de {deel} zijn niet dezelfde als in het logboek; leg de data opnieuw vast of zet de oude terug")
+    return keuze
+
+
+def vastgelegd_oefenen(logboek: Logboek) -> dict:
+    """De keuzes voor het oefenen uit het logboek, nadat is nagegaan dat de code dezelfde gebruikt.
+
+    Welk jaar er geoefend wordt en hoe het nepmodel antwoordt, laat de voorregistratie
+    open. Zulke keuzes staan in het logboek vóór de arena begint.
+    """
+    keuze = logboek.vastgelegd(A1.naam).get(oefenen.ONDERWERP)
+    if keuze is None:
+        raise Geweigerd(
+            f"in het logboek staat bij {A1.naam} geen vastlegging van: {oefenen.ONDERWERP}; eerst opschrijven, dan oefenen"
+        )
+    if keuze.get("vast") != oefenen.vast():
+        raise Geweigerd(f"het jaar, het zaad of het nepmodel is in de code anders dan in het logboek ({oefenen.ONDERWERP})")
     return keuze
 
 
@@ -362,9 +381,9 @@ def _echt_model(deelnemer: Deelnemer):
 def _hoofd(argumenten: list[str] | None = None) -> int:
     lezer = argparse.ArgumentParser(
         prog="python -m halal_ebt.gevoel.draai",
-        description="Draai de geheugentest of de blinde proef van de handelaar op gevoel op echte koersen.",
+        description="Draai de geheugentest, het oefenen of de blinde proef van de handelaar op gevoel op echte koersen.",
     )
-    lezer.add_argument("arena", choices=("voorbereiding", "geheugentest", "blind"))
+    lezer.add_argument("arena", choices=("voorbereiding", "geheugentest", "oefenen", "blind"))
     lezer.add_argument("--data", required=True, help="de map met wisdomtree/, kraken/ en ecb/")
     lezer.add_argument("--uit", help="de map voor het kasboek, het antwoordenboek en de uitslag")
     lezer.add_argument("--logboek", default="logboek/logboek.jsonl")
@@ -383,13 +402,25 @@ def _hoofd(argumenten: list[str] | None = None) -> int:
     if not keuze.uit:
         lezer.error("--uit is nodig voor een meting")
 
-    if keuze.arena == "geheugentest":
+    if keuze.arena in ("geheugentest", "oefenen"):
         deelnemers = [DEELNEMERS[naam] for naam in (keuze.deelnemer or sorted(DEELNEMERS))]
     else:
         deelnemers = [A1]  # aan de blinde proef doet alleen de speler mee
+    logboek = Logboek(keuze.logboek)
     try:
-        vast = vastgelegde_keuze(Logboek(keuze.logboek), nu, deelnemers)
-    except Geweigerd as fout:
+        vast = vastgelegde_keuze(logboek, nu, deelnemers)
+        if keuze.arena == "oefenen":
+            vastgelegd_oefenen(logboek)
+            verslag = oefenen.oefen(
+                [markt.zonder_kluis() for markt in markten.markten(keuze.data)],
+                keuze.uit,
+                eerste=date(oefenen.JAAR, 1, 1),
+                laatste=date(oefenen.JAAR, 12, 31),
+                deelnemers=deelnemers,
+            )
+            print(verslag["samenvatting"], flush=True)
+            return 0 if verslag["werkt"] else 1
+    except (Geweigerd, oefenen.AlGeoefend) as fout:
         print(f"geweigerd: {fout}", file=sys.stderr)
         return 2
 

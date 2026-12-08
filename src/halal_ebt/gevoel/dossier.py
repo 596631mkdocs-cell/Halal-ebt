@@ -19,6 +19,7 @@ from typing import Sequence
 DAGEN = 120  # dagsloten in het dossier
 WEKEN = 104  # weeksloten vóór de dagsloten
 LAATSTE_BESLUITEN = 5
+_TELWOORDEN = ("nul", "één", "twee", "drie", "vier", "vijf", "zes", "zeven", "acht", "negen", "tien")
 
 OPDRACHT = """\
 Je bent een handelaar. Je neemt één keer per handelsdag één besluit over één markt.
@@ -58,6 +59,13 @@ def _procent(deel: float) -> str:
 
 def _kosten(deel: float) -> str:
     return f"{deel * 100:.2f}".replace(".", ",")
+
+
+def wachtregel(wachtdagen: int) -> str:
+    """De regel over de wachttijd, met het aantal in letters zoals in de voorregistratie."""
+    aantal = _TELWOORDEN[wachtdagen] if wachtdagen < len(_TELWOORDEN) else str(wachtdagen)
+    dagen = "handelsdag" if wachtdagen == 1 else "handelsdagen"
+    return f"Wachttijd: na een koop of verkoop kan de volgende pas {aantal} {dagen} later."
 
 
 def weeksloten(sloten: Sequence[tuple[date, float]]) -> list[tuple[date, float]]:
@@ -106,9 +114,7 @@ def stel_op(
         f"Kosten: {_kosten(kosten_per_kant)} procent van elk bedrag dat je koopt of verkoopt.",
     ]
     if wachtdagen and not blind:
-        regels.append(
-            f"Wachttijd: na een koop of verkoop kan de volgende pas {wachtdagen} handelsdagen later."
-        )
+        regels.append(wachtregel(wachtdagen))
     regels.append(f"Je positie nu: {_procent(positie)} procent.")
     if laatste_besluiten and not blind:
         vorige = ", ".join(

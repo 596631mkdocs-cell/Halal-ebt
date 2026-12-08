@@ -150,6 +150,11 @@ class Wereld:
     def instrumenten(self) -> list[str]:
         return sorted(self._koersen)
 
+    @property
+    def nu(self) -> datetime | None:
+        """Het moment van de stap die nu loopt, of ``None`` vóór de eerste stap."""
+        return self._nu
+
     def volgende(self) -> dict | None:
         """Zet de klok één stap verder en geef terug wat er nu nieuw te zien is.
 

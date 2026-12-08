@@ -404,7 +404,7 @@ Spoor A is een taalmodel dat op eigen oordeel handelt. De tekst staat in
 `logboek/voorregistraties/A1-handelaar-op-gevoel.md` en ligt sinds 8 december 2026 vast
 in het logboek, voor twee deelnemers: A1 (de speler) en A2 (de meetlat). Tot die dag was
 een echt model alleen aangeroepen in de proefmeting, op verzonnen koersen. De volgorde
-daarna ligt vast: geheugentest, blinde proef, naspelen en live op papier.
+daarna ligt vast: geheugentest, oefenen, blinde proef, naspelen en live op papier.
 
 De geheugentest draaide op 8 december 2026, één keer, na de vastlegging. Beide modellen
 kennen de maanden van 2025 (samenhang 0,92 voor A1 en 0,98 voor A2) en laten na juni 2026
@@ -429,6 +429,16 @@ staat daarmee voor allebei op juni 2026 en de schone tijd begint op 1 augustus 2
   maandsloten van de vier markten en legt die naast de echte. Waar de samenhang
   wegvalt, ligt de kennisgrens; daaruit volgt de dag waarop naspelen als bewijs begint.
   De uitslag noemt geen koersen.
+- **Oefenen** (`gevoel/oefenen.py`) laat de handelaar een oud jaar naspelen met een
+  nepmodel dat het formulier willekeurig invult. Er wordt geen echt model aangeroepen en
+  het telt niet als bewijs. Het hoofdproces rekent alles na: elk dossier is letter voor
+  letter wat uit de koersen tot en met die dag volgt, elk besluit volgt uit de vijf
+  antwoorden, elke order gaat tegen een latere koers en houdt zich aan de wachttijd, het
+  kasboek klopt, en een tweede keer naspelen vraagt niets opnieuw. Het verslag bevat
+  alleen aantallen en controles, geen rendement.
+- **De vier markten** (`gevoel/markten.py`) krijgen elk een eigen wereld met een potje
+  van 250 euro, met de koersen, kosten, bewaker en uitvoerprijs uit de toets van de regel
+  van spoor B op die markt: H1 voor goud en zilver, C1 voor bitcoin en ether.
 - **De blinde proef** (`gevoel/blind.py`) legt het model stukken grafiek voor zonder
   naam en zonder datum, en van elk stuk een kopie met geschudde dagrendementen. Ze
   meet of de gekozen positie samenhangt met de dag erna, op echte stukken wel en op
@@ -444,11 +454,13 @@ python -m pip install -e ".[model]"
 python -m halal_ebt.gevoel.proef --uit MAP   # de proefmeting op verzonnen koersen; kost echt geld
 python -m halal_ebt.gevoel.draai voorbereiding --data MAP           # vingerafdrukken en maandbeweging; geen model
 python -m halal_ebt.gevoel.draai geheugentest --data MAP --uit MAP  # kost echt geld
+python -m halal_ebt.gevoel.draai oefenen --data MAP --uit LEGE_MAP  # nepmodel; kost niets
 python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP --minuten 100   # kost echt geld
 ```
 
-De geheugentest en de blinde proef weigeren zolang de deelnemer niet in het logboek staat, of
-zolang de data een andere is dan daar is vastgelegd. De blinde proef is een lange run. Met
+De geheugentest, het oefenen en de blinde proef weigeren zolang de deelnemer niet in het
+logboek staat, of zolang de data een andere is dan daar is vastgelegd. Het oefenen weigert
+ook zolang het jaar en het zaad van het nepmodel niet in het logboek staan. De blinde proef is een lange run. Met
 `--minuten` begint er na die tijd geen nieuwe vraag meer en eindigt het commando met
 exitcode 3; hetzelfde commando opnieuw draaien gaat verder waar de proef was, zonder een
 vraag twee keer te stellen. Zo wordt een run nooit van buiten afgebroken terwijl er een
@@ -515,7 +527,7 @@ src/halal_ebt/
   zelftest.py      de test van de test
   regels/          H1, H2, C1 en de twee tegenstanders
   gevoel/          de handelaar op gevoel: opdracht en dossier, formulier, modelkamer, kostenteller,
-                   proefmeting, geheugentest en blinde proef
+                   proefmeting, de vier markten, geheugentest, oefenen en blinde proef
 logboek/           het logboek en de voorregistraties
 onderzoek/         de ijking van de groepstoets op kunstmatige markten
 tests/             de tests

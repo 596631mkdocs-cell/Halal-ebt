@@ -261,7 +261,7 @@ def test_het_dossier_van_een_gewone_dag():
         "Markt: goud, in euro",
         f"Vandaag: {reeks[-1][0].isoformat()}",
         "Kosten: 0,20 procent van elk bedrag dat je koopt of verkoopt.",
-        "Wachttijd: na een koop of verkoop kan de volgende pas 2 handelsdagen later.",
+        "Wachttijd: na een koop of verkoop kan de volgende pas twee handelsdagen later.",
         "Je positie nu: 40 procent.",
         f"Je laatste besluiten, nieuw naar oud: {reeks[-2][0]} 40, {reeks[-3][0]} geen besluit, {reeks[-4][0]} 0",
     ]
@@ -273,6 +273,34 @@ def test_het_dossier_van_een_gewone_dag():
     weekregels = regels[regels.index("") + 2 : regels.index("", regels.index("") + 1)]
     assert len(weekregels) == WEKEN and all(regel[:10] < eerste_dag.isoformat() for regel in weekregels)
     assert stel_op(reeks, markt="goud, in euro", kosten_per_kant=0.002, positie=0.4, wachtdagen=2) != dossier
+
+
+def test_de_kop_van_het_dossier_is_letterlijk_die_uit_de_voorregistratie():
+    tekst = VOORREGISTRATIE.read_text(encoding="utf-8")
+    voorbeeld = tekst.split("## Het dossier", 1)[1].split("```", 2)[1].strip("\n").split("\n")
+    reeks = [paar for paar in dagreeks(1100, begin=date(2023, 1, 2)) if paar[0] <= date(2026, 12, 7)]
+    assert reeks[-1][0] == date(2026, 12, 7)
+    dossier = stel_op(
+        reeks,
+        markt="goud, in euro",
+        kosten_per_kant=0.002,
+        positie=0.4,
+        laatste_besluiten=[(date(2026, 12, 4), 0.4), (date(2026, 12, 3), 0.4), (date(2026, 12, 2), 0.0)],
+        wachtdagen=2,
+    ).split("\n")
+    # De zes regels boven de koersen, de witregel en de kop van de weeksloten: letter voor letter.
+    assert dossier[:8] == voorbeeld[:8]
+    assert voorbeeld[3].startswith("Wachttijd:") and "twee handelsdagen" in dossier[3]
+    assert [regel for regel in voorbeeld if regel.startswith("Dagslot")] == [
+        regel for regel in dossier if regel.startswith("Dagslot")
+    ]
+
+
+@pytest.mark.parametrize("dagen, woorden", [(1, "pas één handelsdag later."), (3, "pas drie handelsdagen later."), (12, "pas 12 handelsdagen later.")])
+def test_de_wachttijd_staat_er_in_letters(dagen, woorden):
+    dossier = stel_op(dagreeks(30), markt="x", kosten_per_kant=0.002, wachtdagen=dagen)
+    assert dossier.split("\n")[3].endswith(woorden)
+    assert "Wachttijd" not in stel_op(dagreeks(30), markt="x", kosten_per_kant=0.002)
 
 
 def test_hetzelfde_zicht_geeft_letter_voor_letter_hetzelfde_dossier():
