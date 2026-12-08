@@ -412,6 +412,11 @@ geen geheugen zien (-0,05 en -0,09, waar 0,50 de grens voor toeval is). De kenni
 staat daarmee voor allebei op juni 2026 en de schone tijd begint op 1 augustus 2026
 (logboek, regel 29 en 30).
 
+Het oefenen draaide dezelfde dag, op het jaar 2022, met een nepmodel dat willekeurig
+antwoordt. Voor beide deelnemers klopten alle controles: 1.230 handelsdagen over de vier
+markten, elk met één vraag en vijf antwoorden (logboek, regel 31 tot en met 34). Dat zegt
+alleen dat de opstelling werkt, en niets over wat de handelaar kan.
+
 - **Het model komt nooit bij de data.** De handelaar is een gewone strategie in het proces
   zonder netwerk. Hij geeft geen besluit terug maar een vraag: de vaste opdracht met het
   dossier van dat moment. De tijdmachine legt die vraag voor aan de modelkamer in het
