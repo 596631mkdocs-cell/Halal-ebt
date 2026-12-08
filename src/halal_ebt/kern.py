@@ -131,6 +131,51 @@ class Waarneming:
         }
 
 
+MAX_HERHALINGEN = 20
+
+
+@dataclass(frozen=True)
+class Vraag:
+    """Wat een strategie aan een taalmodel wil voorleggen. Meer dan vragen kan ze niet.
+
+    Een strategie draait in een proces zonder netwerk. In plaats van een besluit mag ze
+    een vraag teruggeven. De tijdmachine laat die buiten dat proces beantwoorden en geeft
+    de antwoorden terug; daarna volgt het besluit. Zo komt het model nooit bij de data
+    en de strategie nooit bij het netwerk.
+
+    ``herhalingen`` is het aantal keren dat dezelfde vraag los van elkaar gesteld wordt.
+    """
+
+    opdracht: str
+    dossier: str
+    herhalingen: int = 1
+
+    def __post_init__(self):
+        if not isinstance(self.opdracht, str) or not isinstance(self.dossier, str):
+            raise ValueError("de opdracht en het dossier van een vraag zijn tekst")
+        if not self.dossier:
+            raise ValueError("een vraag zonder dossier bestaat niet")
+        aantal = self.herhalingen
+        if not isinstance(aantal, int) or isinstance(aantal, bool) or not 1 <= aantal <= MAX_HERHALINGEN:
+            raise ValueError(f"herhalingen ligt tussen 1 en {MAX_HERHALINGEN}, kreeg {aantal!r}")
+
+    def als_dict(self) -> dict:
+        return {"opdracht": self.opdracht, "dossier": self.dossier, "herhalingen": self.herhalingen}
+
+    @staticmethod
+    def uit_dict(ruw) -> "Vraag":
+        """Lees een vraag die van buiten komt en weiger alles wat niet klopt."""
+        if not isinstance(ruw, dict):
+            raise ValueError("een vraag moet een object zijn")
+        if set(ruw) != {"opdracht", "dossier", "herhalingen"}:
+            raise ValueError(f"een vraag heeft precies de velden opdracht, dossier en herhalingen, kreeg {sorted(ruw)}")
+        return Vraag(ruw["opdracht"], ruw["dossier"], ruw["herhalingen"])
+
+    def afdruk(self) -> str:
+        """De vingerafdruk van opdracht en dossier samen: gelijk voor elke herhaling."""
+        return vingerafdruk(vaste_json({"opdracht": self.opdracht, "dossier": self.dossier}))
+
+
 @dataclass(frozen=True)
 class Besluit:
     """Wat een strategie voorstelt. Meer dan voorstellen kan ze niet.
