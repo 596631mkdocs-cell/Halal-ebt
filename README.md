@@ -406,6 +406,12 @@ in het logboek, voor twee deelnemers: A1 (de speler) en A2 (de meetlat). Tot die
 een echt model alleen aangeroepen in de proefmeting, op verzonnen koersen. De volgorde
 daarna ligt vast: geheugentest, blinde proef, naspelen en live op papier.
 
+De geheugentest draaide op 8 december 2026, één keer, na de vastlegging. Beide modellen
+kennen de maanden van 2025 (samenhang 0,92 voor A1 en 0,98 voor A2) en laten na juni 2026
+geen geheugen zien (-0,05 en -0,09, waar 0,50 de grens voor toeval is). De kennisgrens
+staat daarmee voor allebei op juni 2026 en de schone tijd begint op 1 augustus 2026
+(logboek, regel 29 en 30).
+
 - **Het model komt nooit bij de data.** De handelaar is een gewone strategie in het proces
   zonder netwerk. Hij geeft geen besluit terug maar een vraag: de vaste opdracht met het
   dossier van dat moment. De tijdmachine legt die vraag voor aan de modelkamer in het
@@ -438,11 +444,15 @@ python -m pip install -e ".[model]"
 python -m halal_ebt.gevoel.proef --uit MAP   # de proefmeting op verzonnen koersen; kost echt geld
 python -m halal_ebt.gevoel.draai voorbereiding --data MAP           # vingerafdrukken en maandbeweging; geen model
 python -m halal_ebt.gevoel.draai geheugentest --data MAP --uit MAP  # kost echt geld
-python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP         # kost echt geld
+python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP --minuten 100   # kost echt geld
 ```
 
 De geheugentest en de blinde proef weigeren zolang de deelnemer niet in het logboek staat, of
-zolang de data een andere is dan daar is vastgelegd. De deelnemers met hun model, denkniveau
+zolang de data een andere is dan daar is vastgelegd. De blinde proef is een lange run. Met
+`--minuten` begint er na die tijd geen nieuwe vraag meer en eindigt het commando met
+exitcode 3; hetzelfde commando opnieuw draaien gaat verder waar de proef was, zonder een
+vraag twee keer te stellen. Zo wordt een run nooit van buiten afgebroken terwijl er een
+betaalde vraag onderweg is. De deelnemers met hun model, denkniveau
 en plafonds staan in `gevoel/deelnemers.py`; een test houdt ze gelijk aan de voorregistratie.
 Elke arena die één keer draait heeft een eigen plafond in echt geld.
 
