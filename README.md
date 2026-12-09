@@ -472,6 +472,29 @@ alleen dat de opstelling werkt, en niets over wat de handelaar kan.
   één die met opzet netjes stopt, één die hard afbreekt midden in een vraag, één die
   verdergaat en één die alleen narekent uit het antwoordenboek. Het naspelen zelf draait
   per deelnemer maar één keer; wat er mis kan gaan in de opstelling, moet hier blijken.
+- **Live op papier** (`gevoel/live.py`) is de dagelijkse run: elke handelsdag van een
+  markt één besluit, vastgelegd vóór de uitkomst bekend is. De run is één commando dat
+  een paar keer per dag draait en telkens alles doet wat op dat moment aan de beurt is;
+  vaker draaien verandert niets. Hij vult per markt de reeks aan, speelt het stuk van
+  elke deelnemer opnieuw vanaf zijn eerste live dag en vraagt alleen de dag die nu
+  loopt. Het besluit gaat het besluitenboek in, en meteen daarna legt de run de koers
+  van dat moment vast: daartegen wordt het besluit uitgevoerd. Een dag waarop de run
+  niet op tijd draaide, is een dag zonder besluit; de positie blijft staan.
+- **Het besluitenboek en de getuige.** Elke latere run moet bij een oude dag op precies
+  hetzelfde uitkomen als wat er in het besluitenboek staat, anders stopt hij. Van elke
+  regel gaat de vingerafdruk in een ketting, de getuige. Daar staat geen koers en geen
+  besluit in, en elke regel draagt een willekeurig getal, zodat uit de vingerafdruk
+  niets terug te rekenen is. De getuige gaat na elke run naar GitHub: het moment waarop
+  ze daar aankomt, is het bewijs dat het besluit er lag vóór de uitkomst.
+- **De koersbronnen** (`gevoel/bronnen.py`) lezen alleen: de dagkaarsen en de koers van
+  het moment van Kraken voor de munten, en de koers van de oefenrekening van
+  Trading 212 voor de metalen. Er gaat nooit een order uit en er staat geen sleutel in
+  de code. In een melding staat nooit een koers.
+- **Meten.** `meet` vraagt niets en legt niets vast: het speelt het stuk live opnieuw
+  uit de boeken, rekent alles na en laat op een aangemelde meetdag de lat zien over
+  het naspelen en live samen. De koersen van nu vallen in de kluisperiode van de vaste
+  regels; wat de run en het meten afdrukken, bestaat daarom uit aantallen, meldingen
+  en verschillen.
 
 De echte aansluiting (`gevoel/claude.py`) gebruikt de officiële SDK van Anthropic en leest
 de sleutel uit de omgevingsvariabele `DUEL_CLAUDE_KEY`. Een sleutel hoort nooit in deze
@@ -487,6 +510,10 @@ python -m halal_ebt.gevoel.draai generale --data MAP --uit LEGE_MAP # nepmodel; 
 python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP --minuten 100   # kost echt geld
 python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 --minuten 100  # kost echt geld; één keer
 python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 --narekenen    # vraagt niets
+python -m halal_ebt.gevoel.bronnen                                   # zijn de koersbronnen te bereiken? drukt geen koers af
+python -m halal_ebt.gevoel.draai live --data MAP --staat MAP --naspelen MAP   # de dagelijkse run; kost echt geld
+python -m halal_ebt.gevoel.draai meet --data MAP --staat MAP --naspelen MAP --deelnemer A1 --tot JJJJ-MM-DD --ecb PAD
+bash scripts/live.sh                                                 # zoals de geplande taak de dagelijkse run start
 ```
 
 De geheugentest, het oefenen en de blinde proef weigeren zolang de deelnemer niet in het
@@ -507,6 +534,18 @@ vingerafdruk van de data) en de aanmelding als kluistoets. Het schrijft zelf nie
 logboek. Ook hier stopt `--minuten` netjes vóór een nieuwe vraag, met exitcode 3. De
 exitcodes: 0 klaar, 1 gestopt vóór het eind, 2 geweigerd, 3 de tijdslimiet, 4 klaar maar
 een controle klopt niet.
+
+Live draait per deelnemer pas als in het logboek staan: de inrichting van live (de keuzes
+die de voorregistratie openlaat en de vingerafdruk van de data), de uitkomst van zijn
+naspelen (tenzij hij geen schone tijd heeft), en de aanmelding van live op de eerste live
+dag, met de drie meetmomenten die daaruit volgen. Een deelnemer die nog niet mag, wordt
+overgeslagen en genoemd; wat bij de ene deelnemer misgaat, houdt de andere niet tegen.
+`scripts/live.sh` draait de run, probeert het na 10, 20 en 30 minuten opnieuw zolang er
+iets open staat, en stuurt de getuige naar de tak `getuige`. De exitcodes van live: 0
+klaar, 1 er staat nog iets open, 2 geweigerd, 4 de bestanden horen niet bij elkaar, 5 een
+fout in de opzet, 6 er draait al een run, en van het script 7 als de getuige niet op
+GitHub staat. `meet` met `--zonder-lat` is een controle van de opstelling zonder uitslag,
+op elke dag; de lat rekent alleen op een aangemelde meetdag.
 
 ## Wat deze opstelling niet kan
 

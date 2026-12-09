@@ -134,6 +134,35 @@ def test_alleen_een_eenmalige_post_kan_meetellen_voor_een_maandplafond(tmp_path)
         twee_plafonds(pad)
 
 
+def test_een_kasboek_van_een_andere_arena_telt_mee_en_wordt_nooit_aangevuld(tmp_path):
+    oud, eigen = tmp_path / "kasboek-naspelen-A1.jsonl", tmp_path / "kasboek-live-A1.jsonl"
+    twee_plafonds(oud).boek(POST, A1.model, DECEMBER, Verbruik(uitvoer=1_000_000), "naspelen")  # een halve dollar
+    voor = oud.read_bytes()
+
+    def live(**keuzes) -> Kostenteller:
+        return Kostenteller(eigen, {"A1": 1.0, POST: 1.2}, eenmalig=[POST], telt_mee={POST: "A1"}, **keuzes)
+
+    teller = live(ook_lezen=[oud])
+    # De nagespeelde besluiten van december tellen mee voor het maandplafond van december, en voor geen andere maand.
+    assert teller.uitgegeven("A1", DECEMBER) == pytest.approx(0.5) and teller.uitgegeven("A1", NOVEMBER) == 0.0
+    assert teller.knelpunt("A1", DECEMBER, 0.6) == "maand" and teller.knelpunt("A1", DECEMBER, 0.4) is None
+    assert teller.knelpunt("A1", NOVEMBER, 0.6) is None
+    assert teller.boek("A1", A1.model, DECEMBER, Verbruik(uitvoer=600_000), "live") == pytest.approx(0.3)
+    assert teller.uitgegeven("A1", DECEMBER) == pytest.approx(0.8) and teller.knelpunt("A1", DECEMBER, 0.25) == "maand"
+    # Er komt alleen iets bij in het eigen kasboek.
+    assert oud.read_bytes() == voor and [json.loads(regel)["speler"] for regel in eigen.read_text("utf-8").splitlines()] == ["A1"]
+    assert live(ook_lezen=[oud]).uitgegeven("A1", DECEMBER) == pytest.approx(0.8)
+
+    # Zonder het andere kasboek telt alleen het eigene. Een kasboek dat er nog niet is, is leeg.
+    assert live().uitgegeven("A1", DECEMBER) == pytest.approx(0.3)
+    assert live(ook_lezen=[tmp_path / "bestaat-nog-niet.jsonl"]).uitgegeven("A1", DECEMBER) == pytest.approx(0.3)
+    with pytest.raises(ValueError, match="het eigen kasboek hoeft niet ook nog eens gelezen te worden"):
+        live(ook_lezen=[eigen])
+    oud.write_text("geen post\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=r"kasboek-naspelen-A1\.jsonl, regel 1: onleesbare post"):
+        live(ook_lezen=[oud])
+
+
 # ------------------------------------------------------------------ de modelkamer
 
 

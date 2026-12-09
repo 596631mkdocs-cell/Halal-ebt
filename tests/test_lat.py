@@ -253,6 +253,25 @@ def test_geen_oordeel_voor_honderd_besluiten_per_markt():
     assert lat.lat([stuk(100)])["oordeel"] == lat.GEHAALD
 
 
+def test_een_handelsdag_zonder_stap_telt_als_besluit_waarbij_de_herhalingen_het_niet_eens_waren():
+    # Live: een beursdag waarop de run niet draaide en er dus ook geen koers is. De dag is wel een handelsdag.
+    vol = stuk(96, eens=96)
+    gemist = replace(vol, potjes=(replace(vol.potjes[0], gemist=4),) + vol.potjes[1:])
+    uitslag = lat.lat([gemist])
+    besluiten = uitslag["punten"]["6_honderd_besluiten_per_markt"]
+    assert besluiten["besluiten_per_markt"] == {"goud": 100, "zilver": 96, "bitcoin": 96, "ether": 96}
+    eens = uitslag["punten"]["5_de_vijf_herhalingen_zijn_het_eens"]
+    assert eens["deel_van_de_besluiten"] == pytest.approx(4 * 96 / (4 * 96 + 4)) and eens["gehaald"]
+    # Genoeg gemiste dagen en punt 5 is niet gehaald, ook al was elke gestelde vraag eensgezind.
+    veel = replace(vol, potjes=tuple(replace(potje_, gemist=25) for potje_ in vol.potjes))
+    uitslag = lat.lat([veel])
+    assert uitslag["punten"]["5_de_vijf_herhalingen_zijn_het_eens"]["deel_van_de_besluiten"] == pytest.approx(96 / 121)
+    assert not uitslag["punten"]["5_de_vijf_herhalingen_zijn_het_eens"]["gehaald"]
+    assert uitslag["punten"]["6_honderd_besluiten_per_markt"]["gehaald"]  # 121 handelsdagen per markt
+    # Aan de waarde van de potjes verandert een gemiste dag niets: de positie bleef staan.
+    assert uitslag["punten"]["1_vasthouden_verslaan"] == lat.lat([vol])["punten"]["1_vasthouden_verslaan"]
+
+
 def test_naspelen_en_live_tellen_samen_en_beginnen_elk_met_volle_potjes():
     naspelen, live = stuk(60), stuk(60, naam="live", begin=date(2026, 12, 14))
     uitslag = lat.lat([naspelen, live])
@@ -388,6 +407,7 @@ def test_stukken_die_niet_kloppen_worden_geweigerd():
         ([met(vasthouden_dubbel=uitkomst(dagen(10), lijn(10, 0.5), start=300.0))], "begon met een ander potje"),
         ([met(sloten=eerste.sloten[:-1])], "niet elke handelsdag heeft één stap en één slot"),
         ([met(eens=11)], "past niet bij de handelsdagen"),
+        ([met(gemist=-1)], "het aantal gemiste handelsdagen kan niet negatief zijn"),
         ([met(speler=uitkomst([], []))], "geen enkele stap"),
         ([replace(goed, modelkosten=((date(2026, 8, 2), 0.01),))], "een dag buiten het stuk"),
         ([replace(goed, modelkosten=((date(2026, 8, 3), -0.01),))], "negatieve modelkosten"),

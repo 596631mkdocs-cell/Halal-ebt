@@ -70,6 +70,9 @@ class Potje:
     willekeurig: float | None  # het middelste resultaat in euro van de willekeurige handelaren; None: niets te timen
     sloten: tuple[float, ...]  # het slot van elke handelsdag, voor de vraag of de opgegeven zekerheid klopt
     eens: int  # op zoveel handelsdagen was er een groep van drie antwoorden binnen 25 punten
+    # Handelsdagen van de markt in dit stuk zonder stap: in live een beursdag waarop de run niet draaide en er
+    # dus ook geen koers is. Zo'n dag is een handelsdag en telt als besluit, en er is niets gevraagd: oneens.
+    gemist: int = 0
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,8 @@ def _controleer(stuk: Stuk) -> None:
             raise LatFout(f"{stuk.naam}, {potje.markt}: niet elke handelsdag heeft één stap en één slot")
         if not 0 <= potje.eens <= len(tijden):
             raise LatFout(f"{stuk.naam}, {potje.markt}: het aantal eensgezinde besluiten past niet bij de handelsdagen")
+        if potje.gemist < 0:
+            raise LatFout(f"{stuk.naam}, {potje.markt}: het aantal gemiste handelsdagen kan niet negatief zijn")
 
 
 @dataclass(frozen=True)
@@ -309,7 +314,8 @@ def lat(stukken: Sequence[Stuk]) -> dict:
     tegen_vast, cijfers_vast = _toets(speler, vast)
 
     besluiten = {
-        markt: sum(len(stuk.potjes[plek].speler.stappen) for stuk in stukken) for plek, markt in enumerate(markten)
+        markt: sum(len(stuk.potjes[plek].speler.stappen) + stuk.potjes[plek].gemist for stuk in stukken)
+        for plek, markt in enumerate(markten)
     }
     eens = sum(potje.eens for stuk in stukken for potje in stuk.potjes)
     deel_eens = eens / sum(besluiten.values())

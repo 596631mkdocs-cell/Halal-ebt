@@ -108,6 +108,11 @@ class Kostenteller:
     eenmalige post geboekt wordt, telt dan ook voor dat maandplafond, in de kalendermaand
     van de boeking. Zo valt het naspelen onder twee plafonds tegelijk: wat de arena in
     totaal mag kosten, en wat de deelnemer per nagespeelde maand mag kosten.
+
+    ``ook_lezen`` zijn kasboeken van een andere arena. Ze worden bij het openen één keer
+    gelezen en nooit aangevuld. Wat erin staat telt mee alsof het in dit kasboek stond.
+    Zo valt een besluit van live onder hetzelfde maandplafond als de nagespeelde
+    besluiten van dezelfde kalendermaand.
     """
 
     def __init__(
@@ -116,6 +121,7 @@ class Kostenteller:
         plafond: dict[str, float],
         eenmalig: Iterable[str] = (),
         telt_mee: Mapping[str, str] | None = None,
+        ook_lezen: Iterable[str | Path] = (),
     ):
         for speler, bedrag in plafond.items():
             if bedrag < 0:
@@ -131,21 +137,30 @@ class Kostenteller:
                 raise ValueError(f"alleen een eenmalige post kan ook voor een maandplafond meetellen, {post!r} is dat niet")
             if maandpost not in self.plafond or maandpost in self.eenmalig:
                 raise ValueError(f"{maandpost!r} is geen post met een maandplafond")
+        self.ook_lezen = tuple(Path(ander) for ander in ook_lezen)
+        if self.pad in self.ook_lezen:
+            raise ValueError("het eigen kasboek hoeft niet ook nog eens gelezen te worden")
         self._per_maand: dict[tuple[str, str], float] = {}
-        if self.pad.exists():
-            with open(self.pad, encoding="utf-8") as bestand:
-                for nummer, regel in enumerate(bestand, 1):
-                    if not regel.strip():
-                        continue
-                    try:
-                        post = json.loads(regel)
-                        speler, maand = post["speler"], post["tijd"][:7]
-                        bedrag = float(post["dollar"])
-                        if not isinstance(speler, str):
-                            raise TypeError("de speler is geen tekst")
-                    except (ValueError, KeyError, TypeError) as fout:
-                        raise ValueError(f"{self.pad}, regel {nummer}: onleesbare post in het kasboek") from fout
-                    self._tel_bij(speler, maand, bedrag)
+        for kasboek in (*self.ook_lezen, self.pad):
+            self._lees(kasboek)
+
+    def _lees(self, pad: Path) -> None:
+        """Tel de posten van een kasboek bij. Een kasboek dat er nog niet is, is leeg."""
+        if not pad.exists():
+            return
+        with open(pad, encoding="utf-8") as bestand:
+            for nummer, regel in enumerate(bestand, 1):
+                if not regel.strip():
+                    continue
+                try:
+                    post = json.loads(regel)
+                    speler, maand = post["speler"], post["tijd"][:7]
+                    bedrag = float(post["dollar"])
+                    if not isinstance(speler, str):
+                        raise TypeError("de speler is geen tekst")
+                except (ValueError, KeyError, TypeError) as fout:
+                    raise ValueError(f"{pad}, regel {nummer}: onleesbare post in het kasboek") from fout
+                self._tel_bij(speler, maand, bedrag)
 
     @staticmethod
     def _maand(tijd: datetime) -> str:

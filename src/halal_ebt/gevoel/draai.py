@@ -11,6 +11,9 @@ weg.
     python -m halal_ebt.gevoel.draai generale --data MAP --uit MAP
     python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP [--minuten N]
     python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 [--minuten N] [--narekenen]
+    python -m halal_ebt.gevoel.draai live --data MAP --staat MAP [--naspelen MAP] [--deelnemer A1]
+    python -m halal_ebt.gevoel.draai meet --data MAP --staat MAP [--naspelen MAP] --deelnemer A1 --tot JJJJ-MM-DD --ecb PAD
+                                          [--zonder-lat]
 
 ``voorbereiding`` roept geen model aan. Ze rekent uit wat vóór de eerste meting het
 logboek in gaat: de vingerafdruk van de data, de maandbeweging per markt en de
@@ -25,14 +28,23 @@ generale repetitie met haar uitslag en de inrichting in het logboek staan en de 
 daar is aangemeld. Het commando schrijft zelf niets in het logboek. Stopt een run vóór
 het eind, dan gaat een volgende run verder met de antwoorden die er al liggen.
 
+``live`` is de dagelijkse run van live op papier. Een geplande taak start hem een paar keer
+per dag, en vaker draaien verandert niets. Hij draait voor elke deelnemer van wie de
+inrichting, de uitkomst van het naspelen en de aanmelding van live in het logboek staan,
+en slaat de anderen over. ``meet`` vraagt niets en legt niets vast: het speelt het stuk
+live van één deelnemer opnieuw uit zijn boeken. Op een aangemelde meetdag komt de lat
+erbij, samen met zijn naspelen. Met ``--zonder-lat`` is het een controle van de opstelling
+zonder uitslag, op elke dag.
+
 In wat hier wordt afgedrukt en weggeschreven staat van de jaren na de ontwikkelperiode
-geen enkele koers. Het naspelen meldt alleen aantallen, kosten en verschillen. De
+geen enkele koers. Het naspelen en live melden alleen aantallen, kosten en verschillen. De
 antwoorden van het model staan alleen in het antwoordenboek; dat is er om verder te
 kunnen na een afgebroken run en om na te rekenen, niet om te lezen.
 
 Exitcodes: 0 klaar, 1 gestopt vóór het eind (later opnieuw draaien), 2 geweigerd, 3 netjes
 gestopt op de tijdslimiet (meteen opnieuw draaien kan), 4 klaar maar een controle klopt
-niet.
+niet, of de bestanden van live horen niet bij elkaar, 5 live gestopt door een fout in de
+opzet, 6 er draait al een run van live.
 """
 
 from __future__ import annotations
@@ -48,7 +60,8 @@ from typing import Callable, Iterable, Mapping, Sequence
 from .. import laders
 from ..kern import UTC, Koers, Vraag, vaste_json, vingerafdruk
 from ..logboek import Logboek
-from . import blind, geheugen, generale, markten, naspelen, oefenen
+from . import blind, geheugen, generale, live, markten, naspelen, oefenen
+from .bronnen import Bronnen
 from .deelnemers import A1, BLIND, DEELNEMERS, GEHEUGENTEST, MAX_UITVOER_GEHEUGENTEST, Deelnemer
 from .dossier import OPDRACHT
 from .kostenteller import Kostenteller
@@ -274,6 +287,85 @@ def vastgelegd_naspelen(logboek: Logboek, deelnemer: Deelnemer, map_: str | Path
         "eerste": date.fromisoformat(schoon),
         "laatste": {markt: date.fromisoformat(dag) for markt, dag in inrichting["laatste"].items()},
         "poging": aangemeld[0]["nr"],
+    }
+
+
+def vastgelegd_live(
+    logboek: Logboek, deelnemer: Deelnemer, map_: str | Path, naspelen_uit: str | Path | None = None
+) -> dict:
+    """Wat er voor live van één deelnemer vastligt, nadat is nagegaan dat de dagelijkse run voor hem mag draaien.
+
+    Live mag alleen als de deelnemer in het logboek staat, de inrichting van live er staat
+    met dezelfde keuzes als in de code en dezelfde data als in ``map_``, zijn naspelen een
+    uitkomst heeft (tenzij hij geen schone tijd heeft en dus niet naspeelt), en live is
+    aangemeld met de drie meetmomenten die bij de eerste live dag horen.
+    """
+    fouten = logboek.controleer()
+    if fouten:
+        raise Geweigerd("het logboek klopt niet: " + fouten[0])
+    regels, naam = logboek.regels(), deelnemer.naam
+    if not any(regel["soort"] == "hypothese" and regel["inhoud"]["hypothese"] == naam for regel in regels):
+        raise Geweigerd(f"{naam} staat niet in het logboek: eerst vastleggen, dan meten")
+    vast = logboek.vastgelegd(naam)
+    inrichting = vast.get(live.ONDERWERP)
+    if inrichting is None:
+        raise Geweigerd(f"in het logboek staat bij {naam} geen vastlegging van: {live.ONDERWERP}")
+    if inrichting.get("vast") != live.vast():
+        raise Geweigerd(f"de keuzes in de code zijn anders dan in het logboek ({live.ONDERWERP})")
+    if inrichting.get("bestanden") != vingerafdrukken(map_):
+        raise Geweigerd("de bestanden zijn niet dezelfde als in het logboek; zet de data terug waarmee live is ingericht")
+    geheugentest = vast.get(ONDERWERP_GEHEUGENTEST)
+    if geheugentest is None:
+        raise Geweigerd(f"in het logboek staat bij {naam} geen vastlegging van: {ONDERWERP_GEHEUGENTEST}")
+    uitkomsten = {regel["inhoud"]["poging"]: regel["inhoud"]["uitkomst"] for regel in regels if regel["soort"] == "uitkomst"}
+    pogingen = logboek.pogingen(naam)
+
+    speelt_na = bool(geheugentest.get("schone_tijd_begint"))
+    if speelt_na:
+        kluis = [regel for regel in pogingen if regel["inhoud"].get("kluis")]
+        if not kluis or kluis[0]["nr"] not in uitkomsten:
+            raise Geweigerd(f"het naspelen van {naam} heeft nog geen uitkomst in het logboek: live begint daarna")
+        if naspelen_uit is None:
+            raise Geweigerd(
+                f"geef de map van het naspelen van {naam} mee: zijn kosten tellen per kalendermaand mee voor het maandplafond"
+            )
+        kasboek = naspelen.paden(naspelen_uit, naspelen.ARENA, naam)["kasboek"]
+        if not kasboek.exists():
+            raise Geweigerd(f"het kasboek van het naspelen van {naam} staat niet in {naspelen_uit}")
+        afdruk = uitkomsten[kluis[0]["nr"]].get("kasboek") if isinstance(uitkomsten[kluis[0]["nr"]], dict) else None
+        if afdruk is not None and afdruk != vingerafdruk(kasboek.read_bytes()):
+            raise Geweigerd(f"het kasboek van het naspelen van {naam} is een ander dan bij de uitkomst is vastgelegd")
+
+    aangemeld = [
+        regel for regel in pogingen
+        if isinstance(regel["inhoud"].get("variant"), dict) and regel["inhoud"]["variant"].get("arena") == live.ARENA
+    ]
+    if not aangemeld:
+        raise Geweigerd(f"live is voor {naam} nog niet aangemeld in het logboek: eerst aanmelden, dan draaien")
+    eerste_dagen = {regel["inhoud"]["begin"] for regel in aangemeld}
+    if len(eerste_dagen) != 1:
+        raise Geweigerd(f"de aanmeldingen van live van {naam} noemen niet dezelfde eerste dag")
+    eerste = date.fromisoformat(eerste_dagen.pop())
+    meetdagen = live.meetdagen(eerste)
+    per_meetmoment = {regel["inhoud"]["variant"].get("maanden"): regel for regel in aangemeld}
+    if len(aangemeld) != len(meetdagen) or sorted(per_meetmoment, key=str) != sorted(meetdagen, key=str):
+        raise Geweigerd(
+            f"live van {naam} is niet aangemeld met precies de meetmomenten na {', '.join(map(str, meetdagen))} maanden"
+        )
+    for maanden, dag in meetdagen.items():
+        inhoud = per_meetmoment[maanden]["inhoud"]
+        if inhoud["variant"].get("tot") != dag.isoformat() or inhoud["eind"] != dag.isoformat() or inhoud.get("kluis"):
+            raise Geweigerd(
+                f"het meetmoment na {maanden} maanden van {naam} hoort op {dag} te vallen: dat volgt uit de eerste live dag"
+            )
+        if per_meetmoment[maanden]["tijd"][:10] > eerste.isoformat():
+            raise Geweigerd(f"live van {naam} is pas na de eerste live dag aangemeld: aanmelden gaat vóór het eerste besluit")
+    return {
+        "eerste": eerste,
+        "meetdagen": meetdagen,
+        "einde": max(meetdagen.values()),
+        "pogingen": {maanden: per_meetmoment[maanden]["nr"] for maanden in meetdagen},
+        "naspelen_uit": Path(naspelen_uit) if speelt_na else None,
     }
 
 
@@ -505,6 +597,119 @@ def draai_naspelen(
     return (0 if verslag["klopt"] else 4), verslag["samenvatting"]
 
 
+# ------------------------------------------------------------------------------ live
+
+
+def draai_live(
+    deelnemers: Sequence[Deelnemer],
+    map_: str | Path,
+    staat: str | Path,
+    logboek: Logboek,
+    maak_model: Callable[[Deelnemer], object],
+    *,
+    naspelen_uit: str | Path | None = None,
+    bronnen=None,
+    klok: Callable[[], datetime] | None = None,
+    apart_proces: bool = True,
+) -> tuple[int, str]:
+    """De dagelijkse run van live op papier, voor elke deelnemer die volgens het logboek mag. Geeft de exitcode en de meldingen.
+
+    Een deelnemer die nog niet mag, bijvoorbeeld omdat zijn naspelen nog loopt, wordt
+    overgeslagen en genoemd. Mag er niemand, dan is de run geweigerd.
+    """
+    mee, vast, overgeslagen = [], {}, []
+    for deelnemer in deelnemers:
+        try:
+            vast[deelnemer.naam] = vastgelegd_live(logboek, deelnemer, map_, naspelen_uit)
+            mee.append(deelnemer)
+        except Geweigerd as fout:
+            overgeslagen.append(f"  {deelnemer.naam} doet niet mee: {fout}")
+    if not mee:
+        return 2, "\n".join(["geweigerd: de dagelijkse run mag voor geen enkele deelnemer draaien", *overgeslagen])
+    code, tekst = live.draai(
+        markten.markten(map_),
+        mee,
+        staat,
+        bronnen=Bronnen() if bronnen is None else bronnen,
+        maak_model=maak_model,
+        naspelen_uit={naam: keuze["naspelen_uit"] for naam, keuze in vast.items()},
+        einde={naam: keuze["einde"] for naam, keuze in vast.items()},
+        begin={naam: keuze["eerste"] for naam, keuze in vast.items()},
+        klok=klok,
+        apart_proces=apart_proces,
+    )
+    return code, "\n".join([tekst, *overgeslagen])
+
+
+def meet_live(
+    deelnemer: Deelnemer,
+    map_: str | Path,
+    staat: str | Path,
+    logboek: Logboek,
+    *,
+    tot: date,
+    ecb: str | Path,
+    naspelen_uit: str | Path | None = None,
+    zonder_lat: bool = False,
+    apart_proces: bool = True,
+    willekeurige_handelaren: int | None = None,
+) -> tuple[int, str]:
+    """Meet live van één deelnemer tot en met ``tot``. Geeft de exitcode en wat er te melden is.
+
+    Er wordt niets gevraagd en niets vastgelegd. Op een aangemelde meetdag rekent de lat
+    over het naspelen en live samen; het naspelen volgt daarvoor opnieuw uit zijn eigen
+    antwoordenboek. De uitslag komt dan in de map van live te staan. Met ``zonder_lat``
+    is het een controle van de opstelling: aantallen en controles, geen uitslag.
+
+    ``ecb`` is een recente reeks van de ECB voor de modelkosten van live in euro. De
+    koersen van vóór live en het naspelen rekenen met de vastgelegde bestanden in ``map_``.
+    """
+    map_, staat, extra = Path(map_), Path(staat), {}
+    if willekeurige_handelaren is not None:
+        extra["willekeurige_handelaren"] = willekeurige_handelaren
+    try:
+        vast = vastgelegd_live(logboek, deelnemer, map_, naspelen_uit)
+        if not zonder_lat and tot not in vast["meetdagen"].values():
+            dagen = ", ".join(dag.isoformat() for dag in vast["meetdagen"].values())
+            raise Geweigerd(f"{tot} is geen meetdag van {deelnemer.naam} ({dagen}): de lat rekent alleen op een meetdag")
+        stuk = None
+        if not zonder_lat and vast["naspelen_uit"] is not None:
+            nagespeeld = vastgelegd_naspelen(logboek, deelnemer, map_, narekenen=True)
+            stuk = naspelen.naspeel(
+                markten.markten(map_),
+                deelnemer,
+                vast["naspelen_uit"],
+                eerste=nagespeeld["eerste"],
+                laatste=nagespeeld["laatste"],
+                maak_model=lambda wie: NepModel(wie.model, lambda vraag, nummer: None),  # wordt nooit gevraagd
+                eurusd=laders.ecb_reeks(map_ / "ecb" / "eurusd.csv", "eurusd"),
+                mag_vragen=False,
+                apart_proces=apart_proces,
+                **extra,
+            ).stuk
+        gemeten = live.meet(
+            markten.markten(map_),
+            deelnemer,
+            staat,
+            tot=tot,
+            eurusd=laders.ecb_reeks(ecb, "eurusd"),
+            naspelen_uit=vast["naspelen_uit"],
+            apart_proces=apart_proces,
+            onvolledig=zonder_lat,
+            **extra,
+        )
+        verslag = live.verslag_van(gemeten, stuk, met_lat=not zonder_lat)
+    except Geweigerd as fout:
+        return 2, f"geweigerd: {fout}"
+    except naspelen.DataNietBij as fout:
+        return 2, f"geweigerd: {fout}"
+    except (live.LiveFout, naspelen.Onderbroken) as fout:
+        return 4, f"Live op papier van {deelnemer.naam}: KLOPT NIET: {fout}"
+    if not zonder_lat:
+        (staat / f"live-{deelnemer.naam}-{tot.isoformat()}.json").write_bytes(vaste_json(verslag) + b"\n")
+    return (0 if verslag["klopt"] else 4), verslag["samenvatting"]
+
+
 # ------------------------------------------------------------------------ het commando
 
 
@@ -519,9 +724,16 @@ def _hoofd(argumenten: list[str] | None = None) -> int:
         prog="python -m halal_ebt.gevoel.draai",
         description="Draai een arena van de handelaar op gevoel op echte koersen.",
     )
-    lezer.add_argument("arena", choices=("voorbereiding", "geheugentest", "oefenen", "generale", "blind", "naspelen"))
+    lezer.add_argument(
+        "arena", choices=("voorbereiding", "geheugentest", "oefenen", "generale", "blind", "naspelen", "live", "meet")
+    )
     lezer.add_argument("--data", required=True, help="de map met wisdomtree/, kraken/ en ecb/")
     lezer.add_argument("--uit", help="de map voor het kasboek, het antwoordenboek en de uitslag")
+    lezer.add_argument("--staat", help="live en meet: de map met de reeksen, de boeken en de getuige van live")
+    lezer.add_argument("--naspelen", help="live en meet: de map met het kasboek en het antwoordenboek van het naspelen")
+    lezer.add_argument("--tot", type=date.fromisoformat, help="meet: de laatste dag die meetelt (JJJJ-MM-DD)")
+    lezer.add_argument("--ecb", help="meet: een recent bestand met de referentiekoers van de ECB")
+    lezer.add_argument("--zonder-lat", action="store_true", help="meet: een controle van de opstelling, zonder uitslag")
     lezer.add_argument("--logboek", default="logboek/logboek.jsonl")
     lezer.add_argument("--deelnemer", action="append", choices=sorted(DEELNEMERS), help="standaard allebei")
     lezer.add_argument("--tegelijk", type=int, default=TEGELIJK, help="vragen van de blinde proef naast elkaar")
@@ -532,6 +744,38 @@ def _hoofd(argumenten: list[str] | None = None) -> int:
     )
     lezer.add_argument("--narekenen", action="store_true", help="naspelen: vraag niets, reken alleen na uit het antwoordenboek")
     keuze = lezer.parse_args(argumenten)
+
+    if keuze.arena in ("live", "meet"):
+        if not keuze.staat:
+            lezer.error("--staat is nodig voor live")
+        if keuze.arena == "meet":
+            if not keuze.deelnemer or len(keuze.deelnemer) != 1:
+                lezer.error("meten gaat per deelnemer: geef precies één --deelnemer")
+            if keuze.tot is None or not keuze.ecb:
+                lezer.error("--tot en --ecb zijn nodig om te meten")
+        try:
+            if keuze.arena == "live":
+                deelnemers = [DEELNEMERS[naam] for naam in (keuze.deelnemer or sorted(DEELNEMERS))]
+                code, tekst = draai_live(
+                    deelnemers, keuze.data, keuze.staat, Logboek(keuze.logboek), _echt_model, naspelen_uit=keuze.naspelen
+                )
+            else:
+                code, tekst = meet_live(
+                    DEELNEMERS[keuze.deelnemer[0]],
+                    keuze.data,
+                    keuze.staat,
+                    Logboek(keuze.logboek),
+                    tot=keuze.tot,
+                    ecb=keuze.ecb,
+                    naspelen_uit=keuze.naspelen,
+                    zonder_lat=keuze.zonder_lat,
+                )
+        except Exception as fout:  # noqa: BLE001 - geen traceback: daar kan een koers in staan, en niemand kijkt mee
+            melding = f"gestopt door een onverwachte fout ({type(fout).__name__}): {live.zonder_getallen(fout)}"
+            print(melding, file=sys.stderr, flush=True)
+            return 5
+        print(tekst, file=sys.stderr if code == 2 else sys.stdout, flush=True)
+        return code
 
     if keuze.arena == "naspelen":
         if not keuze.uit:

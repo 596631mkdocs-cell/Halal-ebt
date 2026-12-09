@@ -6,7 +6,7 @@ import pytest
 
 from halal_ebt.kern import UTC
 from halal_ebt.kern import Waarneming
-from halal_ebt.laders import in_euro, wisdomtree_nav, bekend_op, ecb_reeks, is_target_werkdag, kraken_api, kraken_archief, voeg_samen
+from halal_ebt.laders import in_euro, wisdomtree_nav, bekend_op, ecb_reeks, is_target_werkdag, kraken_api, kraken_archief, kraken_kaarsen, voeg_samen
 
 D1 = 1735689600  # 2025-01-01 00:00 UTC
 DAG = 86400
@@ -54,6 +54,23 @@ def test_api_laat_de_laatste_rij_altijd_weg(tmp_path):
     begins = [D1, D1 + DAG]
     koersen = kraken_api(_api(tmp_path, begins, last=D1 + DAG), "bitcoin")
     assert [k.opent.day for k in koersen] == [1]
+
+
+def test_kaarsen_rechtstreeks_uit_een_antwoord_van_de_api():
+    def antwoord(begins, last, fout=()):
+        rijen = [[b, "1", "2", "0.5", "1.5", "1.4", "10", 5] for b in begins]
+        return {"error": list(fout), "result": {"XXBTZEUR": rijen, "last": last}}
+
+    koersen = kraken_kaarsen(antwoord([D1, D1 + DAG, D1 + 2 * DAG], D1 + DAG), "bitcoin")
+    assert [(k.instrument, k.opent.day, k.tijd.day, k.slot) for k in koersen] == [("bitcoin", 1, 2, 1.5), ("bitcoin", 2, 3, 1.5)]
+    # Wat ``last`` nog niet vast noemt, valt weg, ook als het niet de laatste rij is.
+    assert len(kraken_kaarsen(antwoord([D1, D1 + DAG, D1 + 2 * DAG], D1), "bitcoin")) == 1
+    with pytest.raises(ValueError, match="de API van Kraken: Kraken gaf een fout"):
+        kraken_kaarsen(antwoord([D1], D1, fout=["EGeneral:Invalid arguments"]), "bitcoin")
+    with pytest.raises(ValueError, match="live: kaars begint niet op 00:00 UTC"):
+        kraken_kaarsen(antwoord([D1 + 3600, D1 + DAG], D1 + DAG), "bitcoin", "live")
+    with pytest.raises(ValueError):
+        kraken_kaarsen(antwoord([D1 + DAG, D1, D1 + 2 * DAG], D1 + DAG), "bitcoin")  # de tijden lopen niet op
 
 
 def test_samenvoegen_neemt_alleen_dagen_na_het_archief(tmp_path):
