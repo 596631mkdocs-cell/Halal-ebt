@@ -484,8 +484,10 @@ alleen dat de opstelling werkt, en niets over wat de handelaar kan.
   hetzelfde uitkomen als wat er in het besluitenboek staat, anders stopt hij. Van elke
   regel gaat de vingerafdruk in een ketting, de getuige. Daar staat geen koers en geen
   besluit in, en elke regel draagt een willekeurig getal, zodat uit de vingerafdruk
-  niets terug te rekenen is. De getuige gaat na elke run naar GitHub: het moment waarop
-  ze daar aankomt, is het bewijs dat het besluit er lag vóór de uitkomst.
+  niets terug te rekenen is. De getuige gaat na elke run als commit naar GitHub, naar de
+  tak van de sessie die de run draaide: het moment waarop GitHub die commit ontving, staat
+  in het overzicht dat GitHub zelf bijhoudt, en bewijst dat het besluit er lag vóór de
+  uitkomst. Elke commit bevat het hele bestand en heeft de vorige als ouder.
 - **De koersbronnen** (`gevoel/bronnen.py`) lezen alleen: de dagkaarsen en de koers van
   het moment van Kraken voor de munten, en de koers van de oefenrekening van
   Trading 212 voor de metalen. Er gaat nooit een order uit en er staat geen sleutel in
@@ -513,7 +515,7 @@ python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 --
 python -m halal_ebt.gevoel.bronnen                                   # zijn de koersbronnen te bereiken? drukt geen koers af
 python -m halal_ebt.gevoel.draai live --data MAP --staat MAP --naspelen MAP   # de dagelijkse run; kost echt geld
 python -m halal_ebt.gevoel.draai meet --data MAP --staat MAP --naspelen MAP --deelnemer A1 --tot JJJJ-MM-DD --ecb PAD
-bash scripts/live.sh                                                 # zoals de geplande taak de dagelijkse run start
+VOET="..." LIVE_GETUIGE_TAK="..." bash scripts/live.sh               # zoals de geplande taak de dagelijkse run start
 ```
 
 De geheugentest, het oefenen en de blinde proef weigeren zolang de deelnemer niet in het
@@ -541,7 +543,8 @@ naspelen (tenzij hij geen schone tijd heeft), en de aanmelding van live op de ee
 dag, met de drie meetmomenten die daaruit volgen. Een deelnemer die nog niet mag, wordt
 overgeslagen en genoemd; wat bij de ene deelnemer misgaat, houdt de andere niet tegen.
 `scripts/live.sh` draait de run, probeert het na 10, 20 en 30 minuten opnieuw zolang er
-iets open staat, en stuurt de getuige naar de tak `getuige`. De exitcodes van live: 0
+iets open staat, en stuurt de getuige naar de tak die de sessie meegeeft in
+`LIVE_GETUIGE_TAK` (de tak waarop zij zelf mag schrijven). De exitcodes van live: 0
 klaar, 1 er staat nog iets open, 2 geweigerd, 4 de bestanden horen niet bij elkaar, 5 een
 fout in de opzet, 6 er draait al een run, en van het script 7 als de getuige niet op
 GitHub staat. `meet` met `--zonder-lat` is een controle van de opstelling zonder uitslag,

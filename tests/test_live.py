@@ -135,10 +135,12 @@ def test_de_keuzes_van_live_passen_in_het_logboek_en_zeggen_wat_de_code_doet():
     # Wat het naspelen al vastlegde, geldt in live woordelijk hetzelfde.
     for sleutel in ("afgebroken_tijdens_een_vraag", "fout_in_de_opzet", "modelkosten_in_euro", "dubbele_kosten"):
         assert vast[sleutel] == naspelen.vast()[sleutel]
-    # De pauzes en de tak van de getuige staan in het script dat de geplande taak start.
+    # De pauzes en het sturen van de getuige staan in het script dat de geplande taak start.
     script = (Path(__file__).resolve().parents[1] / "scripts" / "live.sh").read_text(encoding="utf-8")
     assert "na 10, na 20 en na 30 minuten" in vast["wanneer"]["opnieuw"] and 'PAUZES="${LIVE_PAUZES:-600 1200 1800}"' in script
-    assert "naar de tak getuige" in vast["vastleggen"] and 'TAK="${LIVE_GETUIGE_TAK:-getuige}"' in script
+    assert "naar een tak waarop de sessie van die run mag schrijven" in vast["vastleggen"]
+    assert 'TAK="${LIVE_GETUIGE_TAK:-}"' in script and 'git push -q origin "$commit:refs/heads/$TAK"' in script
+    assert "stuurt een volgende run het hele bestand alsnog" in vast["vastleggen"] and '[ "$blob" != "$vorige_blob" ] || return 0' in script
 
 
 # ------------------------------------------------------------------ de dagelijkse run
