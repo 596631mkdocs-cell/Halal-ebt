@@ -44,7 +44,8 @@ kunnen na een afgebroken run en om na te rekenen, niet om te lezen.
 Exitcodes: 0 klaar, 1 gestopt vóór het eind (later opnieuw draaien), 2 geweigerd, 3 netjes
 gestopt op de tijdslimiet (meteen opnieuw draaien kan), 4 klaar maar een controle klopt
 niet, of de bestanden van live horen niet bij elkaar, 5 live gestopt door een fout in de
-opzet, 6 er draait al een run van live.
+opzet, 6 er draait al een run van live, 8 live is klaar maar er is een dag verloren gegaan
+omdat een run niet of niet op tijd draaide.
 """
 
 from __future__ import annotations
@@ -615,7 +616,9 @@ def draai_live(
     """De dagelijkse run van live op papier, voor elke deelnemer die volgens het logboek mag. Geeft de exitcode en de meldingen.
 
     Een deelnemer die nog niet mag, bijvoorbeeld omdat zijn naspelen nog loopt, wordt
-    overgeslagen en genoemd. Mag er niemand, dan is de run geweigerd.
+    overgeslagen en genoemd. Mag er niemand, dan is de run geweigerd. Dat is hij ook als
+    iemand wordt overgeslagen die al live was: de anderen draaien dan wel, maar het mag
+    niet onopgemerkt blijven.
     """
     mee, vast, overgeslagen = [], {}, []
     for deelnemer in deelnemers:
@@ -638,6 +641,11 @@ def draai_live(
         klok=klok,
         apart_proces=apart_proces,
     )
+    al_live = [d.naam for d in deelnemers if d not in mee and live.paden(staat, d.naam)["besluiten"].exists()]
+    if al_live:
+        overgeslagen.append(f"  LET OP: {', '.join(al_live)} was al live en mag nu niet meer meedoen: zoek eerst uit waarom")
+        if code in (0, 8):
+            code = 2
     return code, "\n".join([tekst, *overgeslagen])
 
 

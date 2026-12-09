@@ -215,7 +215,7 @@ def test_zolang_er_iets_open_staat_probeert_het_script_het_opnieuw(op):
     assert len(op.getuige_op_github()) == 2  # wat er wel is vastgelegd, staat op GitHub
 
 
-@pytest.mark.parametrize("code, gestuurd", [(2, True), (6, False), (4, True), (5, True)])
+@pytest.mark.parametrize("code, gestuurd", [(2, True), (6, False), (4, True), (5, True), (8, True)])
 def test_bij_een_run_die_stopt_gaat_de_exitcode_door_en_wordt_niets_opnieuw_geprobeerd(op, code, gestuurd):
     klaar = op.draai(f"{code} 0", regel="een")
     assert klaar.returncode == code and len(op.runs()) == 1 and klaar.stdout.rstrip().endswith(f"Exitcode {code}.")

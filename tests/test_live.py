@@ -362,9 +362,17 @@ def test_een_koers_van_het_moment_die_niet_kan_kloppen_wordt_niet_gebruikt(tmp_p
 
 def test_een_dag_zonder_run_is_een_dag_zonder_besluit(tmp_path):
     op = Opstelling(tmp_path / "live", antwoord=altijd(50))
-    op.dagen(2, 9, sla_over={(7, 0), (7, 9)})  # op dinsdag 7 december draait er niets
+    uitkomsten = op.dagen(2, 9, sla_over={(7, 0), (7, 9)})  # op dinsdag 7 december draait er niets
+    # Dat valt meteen op: de eerste run daarna is klaar, maar met een eigen exitcode. De runs erna zijn weer gewoon klaar.
+    codes = [code for code, _ in uitkomsten]
+    assert codes == [0] * 10 + [8] + [0] * 3
+    _, melding = uitkomsten[10]
+    assert "LET OP: 2 keer een dag zonder besluit vastgelegd in de laatste 2 uur (gemist of niet op tijd)" in melding
+    assert "LET OP: goud heeft van de handelsdag 2021-12-07 geen koers: er draaide geen run tijdens de handel" in melding
+    assert "LET OP: zilver heeft van de handelsdag 2021-12-07 geen koers: er draaide geen run tijdens de handel" in melding
+    assert melding.endswith("  Klaar, maar er is een dag verloren gegaan: zoek uit waarom een run niet of niet op tijd draaide.")
     code, tekst = op.run(moment(10))
-    assert code == 0
+    assert code == 0 and "LET OP" not in tekst
 
     # De munten: de dagkaars van 6 december kwam er later bij, maar haar dag was toen voorbij.
     assert ("bitcoin", "2021-12-06", "gemist") in soorten(op) and ("ether", "2021-12-06", "gemist") in soorten(op)
@@ -387,6 +395,41 @@ def test_een_dag_zonder_run_is_een_dag_zonder_besluit(tmp_path):
     gemist = next(regel for regel in op.regels("besluiten-A1.jsonl") if regel["soort"] == "gemist")
     assert gemist["besluit"]["doel"] is None and "niet op tijd" in gemist["melding"]
     assert gemist["nu"] not in [regel["stap"] for regel in op.regels("uitvoerkoers-A1.jsonl")]
+
+
+def test_de_handelsdag_die_net_sloot():
+    # Vrijdag 3 december 2021: de tijd voor een besluit is om 17:25 Amsterdamse tijd voorbij, dat is 16:25 UTC.
+    assert live.net_gesloten(moment(3, 16, 24)) is None and live.net_gesloten(moment(3, 16, 25)) == op_dag(3)
+    # De nachtrun van zaterdag ziet vrijdag nog, ook na drie nieuwe pogingen; de run van zaterdagochtend niet meer.
+    assert live.net_gesloten(moment(4)) == op_dag(3) and live.net_gesloten(moment(4, 1, 15)) == op_dag(3)
+    assert live.net_gesloten(moment(4, 4, 26)) is None and live.net_gesloten(moment(4, 9, 10)) is None
+    # Na een weekend of een feestdag valt er 's nachts niets te melden: maandag, en de zaterdag na Goede Vrijdag.
+    assert live.net_gesloten(moment(6)) is None and live.net_gesloten(moment(3, maand=4)) is None
+    # Een halve dag sluit om 14:00, en in de zomer ligt de sluiting een uur vroeger op de klok van UTC.
+    assert live.net_gesloten(moment(24, 12, 59)) is None and live.net_gesloten(moment(24, 13, 0)) == op_dag(24)
+    assert live.net_gesloten(moment(25)) == op_dag(24)
+    assert live.net_gesloten(moment(15, 1, 15, maand=6)) == date(2021, 6, 14)
+    assert live.net_gesloten(moment(14, 15, 24, maand=6)) is None and live.net_gesloten(moment(14, 15, 25, maand=6)) == date(2021, 6, 14)
+
+
+def test_een_dag_zonder_koers_wordt_niet_gemeld_voor_live_begon_of_na_het_laatste_meetmoment(tmp_path):
+    op = Opstelling(tmp_path / "live")
+    # Alleen de nachtruns draaien: de metalen krijgen nooit een koers, maar live is er voor hen ook niet begonnen.
+    for dag in (2, 3, 4):
+        code, tekst = op.run(moment(dag))
+        assert code == 0 and "LET OP" not in tekst
+    # Begint live voor de metalen op maandag en draait er dinsdag overdag niets, dan meldt de nachtrun van woensdag dat.
+    op.run(moment(6, 9, 10))
+    assert op.run(moment(7))[0] == 0
+    code, tekst = op.run(moment(8))
+    assert code == 8 and tekst.count("geen koers: er draaide geen run tijdens de handel") == 2
+    assert "keer een dag zonder besluit vastgelegd" not in tekst  # de munten zijn elke dag gevraagd
+    # Na het laatste meetmoment stelt de run geen vragen meer en valt er dus ook niets te missen.
+    op.einde = {"A1": op_dag(8)}
+    op.run(moment(8, 9, 10))
+    assert op.run(moment(9))[0] == 0  # de laatste dag van de munten
+    code, tekst = op.run(moment(10))  # donderdag 9 december draaide er overdag niets
+    assert code == 0 and "LET OP" not in tekst
 
 
 def test_een_late_run_haalt_in_wat_nog_kan(tmp_path):
@@ -488,7 +531,8 @@ def test_omgevallen_na_het_antwoord_en_pas_de_volgende_dag_verder(tmp_path, monk
 
     gesteld = op.modellen["A1"].gesteld
     code, tekst = op.run(moment(4))
-    assert code == 0 and "niet op tijd vastgelegd en telt niet" in tekst
+    assert code == 8 and "niet op tijd vastgelegd en telt niet" in tekst
+    assert "LET OP: 2 keer een dag zonder besluit vastgelegd in de laatste 2 uur (gemist of niet op tijd)" in tekst
     # Het antwoord op de vraag van 2 december bestaat, maar het besluit lag niet vast toen de dag voorbij was.
     assert ("bitcoin", "2021-12-02", "verlopen") in soorten(op) and ("ether", "2021-12-02", "gemist") in soorten(op)
     assert op.modellen["A1"].gesteld == gesteld + 2  # alleen de twee vragen van de nieuwe dag
@@ -749,8 +793,10 @@ def test_dagkaarsen_die_niet_aansluiten_komen_niet_in_de_reeks(tmp_path, bewerk,
 
     op.bronnen.kaarsen = echt
     code, tekst = op.run(moment(4, 0, 17))
-    assert code == 0 and "bitcoin: 2 nieuwe koersen in de reeks" in tekst
+    assert code == 8 and "bitcoin: 2 nieuwe koersen in de reeks" in tekst
     assert ("bitcoin", "2021-12-02", "gemist") in soorten(op) and ("bitcoin", "2021-12-03", "gevraagd") in soorten(op)
+    # Een nieuwe poging van dezelfde run meldt de verloren dag nog; de volgende vaste run niet meer.
+    assert op.run(moment(4, 1, 20))[0] == 8 and op.run(moment(4, 9, 10))[0] == 0
 
 
 def test_een_dagslot_van_de_oefenrekening_dat_niet_kan_kloppen_komt_niet_in_de_reeks(tmp_path):

@@ -282,6 +282,30 @@ def test_de_dagelijkse_run_draait_voor_wie_volgens_het_logboek_mag(tmp_path, ver
     assert code == 2 and "A1" not in tekst.replace("A1.md", "")
 
 
+def test_wie_al_live_was_en_niet_meer_mag_blijft_niet_onopgemerkt(tmp_path, verzonnen):
+    data, staat = datamap(tmp_path / "data"), tmp_path / "live"
+    boek = Boek(tmp_path / "logboek")
+    for naam in ("A1", "A2"):
+        boek.inrichting(naam, data)
+        boek.geheugentest(naam, schoon=None)
+        boek.meld_live_aan(naam, date(2021, 12, 1), op=datetime(2021, 12, 1, 8, tzinfo=UTC))
+    run = Run(data, staat, boek.logboek)
+    code, tekst = run(moment(2))
+    assert code == 0 and ("bitcoin", "2021-12-01", "gevraagd") in run.soorten("A1") and run.soorten("A2") == run.soorten("A1")
+
+    # Bij A2 komt een aanmelding bij die niet klopt. A1 draait door, maar de run is niet stil klaar.
+    boek.meld_live_aan("A2", date(2021, 12, 2), maanden=(3,), op=datetime(2021, 12, 2, 8, tzinfo=UTC))
+    code, tekst = run(moment(3))
+    assert code == 2 and "  Klaar." in tekst
+    assert "  A2 doet niet mee: de aanmeldingen van live van A2 noemen niet dezelfde eerste dag" in tekst
+    assert tekst.endswith("  LET OP: A2 was al live en mag nu niet meer meedoen: zoek eerst uit waarom")
+    assert ("bitcoin", "2021-12-02", "gevraagd") in run.soorten("A1")
+    assert ("bitcoin", "2021-12-02", "gevraagd") not in run.soorten("A2")
+    # Wie nog niet begonnen was en wordt overgeslagen, is geen alarm: dat is de gewone gang van zaken.
+    code, tekst = Run(data, tmp_path / "leeg", boek.logboek)(moment(3))
+    assert code == 0 and "LET OP" not in tekst and "  A2 doet niet mee" in tekst
+
+
 def test_live_na_het_naspelen_telt_zijn_kosten_mee_en_stopt_bij_een_ander_kasboek(tmp_path, verzonnen):
     data, staat, uit = datamap(tmp_path / "data"), tmp_path / "live", tmp_path / "naspelen"
     speel(A1, uit, markten=vooraf(), laatste=KNIP)

@@ -19,8 +19,9 @@
 # vingerafdruk van de getuige.
 #
 # Exitcodes: die van de run (0 klaar, 1 er staat nog iets open, 2 geweigerd, 4 de
-# bestanden horen niet bij elkaar, 5 een fout in de opzet, 6 er draait al een run), en
-# 7 als de run klaar is maar de getuige niet op GitHub staat.
+# bestanden horen niet bij elkaar, 5 een fout in de opzet, 6 er draait al een run, 8
+# klaar maar er is een dag verloren gegaan), en 7 als de run klaar is maar de getuige
+# niet op GitHub staat. Alleen bij 0 is er niets om naar te kijken.
 set -u
 
 cd "$(dirname "$0")/.." || exit 5

@@ -85,6 +85,8 @@ TEKST_VERLOPEN = (
 )
 GETUIGE = "getuige.jsonl"
 GETUIGE_SPELING = timedelta(minutes=5)  # zo snel na de regel zelf moet zijn vingerafdruk in de getuige staan
+MELD_VERLOREN = timedelta(hours=2)  # zo lang nadat een verloren dag is vastgelegd, meldt elke run hem nog
+MELD_ZONDER_KOERS = timedelta(hours=12)  # zo lang na de sluiting van de beurs meldt een run een dag zonder koers
 SLOT = "live.slot"
 
 _SECONDE = timedelta(seconds=1)
@@ -258,6 +260,17 @@ def beurs_open(tijd: datetime) -> bool:
         return False
     dicht = HALVE_DAG_DICHT if (plaatselijk.month, plaatselijk.day) in HALVE_DAGEN else BEURS_DICHT
     return BEURS_OPEN <= plaatselijk.time() < dicht
+
+
+def net_gesloten(tijd: datetime) -> date | None:
+    """De handelsdag waarvan de handel hooguit ``MELD_ZONDER_KOERS`` geleden sloot, of ``None``."""
+    plaatselijk = amsterdam(tijd)
+    for dag in (plaatselijk.date(), plaatselijk.date() - _DAG):
+        if is_handelsdag(dag):
+            dicht = HALVE_DAG_DICHT if (dag.month, dag.day) in HALVE_DAGEN else BEURS_DICHT
+            if timedelta(0) <= plaatselijk - datetime.combine(dag, dicht) <= MELD_ZONDER_KOERS:
+                return dag
+    return None
 
 
 def maanden_later(dag: date, maanden: int) -> date:
@@ -877,8 +890,12 @@ def _draai_deelnemer(
     einde: date | None,
     begin: date | None,
     apart_proces: bool,
-) -> tuple[bool, list[str]]:
-    """De run van één deelnemer. Geeft terug of later opnieuw draaien nog iets kan opleveren, en de meldingen."""
+) -> tuple[bool, list[str], int]:
+    """De run van één deelnemer.
+
+    Geeft terug of later opnieuw draaien nog iets kan opleveren, de meldingen, en hoeveel
+    dagen er kort geleden als verloren zijn vastgelegd.
+    """
     naam, waar, nu = deelnemer.naam, paden(staat, deelnemer.naam), klok()
     besluiten, getuige = Besluitenboek(waar["besluiten"]), Getuige(staat / GETUIGE)
 
@@ -910,7 +927,7 @@ def _draai_deelnemer(
             laatste[markt.naam] = min(laatste[markt.naam], einde)  # na het laatste meetmoment komt er niets meer bij
     meldingen: dict[str, str] = {}
     if not actief:
-        return False, [f"  {naam}: live is nog voor geen enkele markt begonnen en er is nu niets te vragen"]
+        return False, [f"  {naam}: live is nog voor geen enkele markt begonnen en er is nu niets te vragen"], 0
 
     def nieuw_loket(gehaperd: str = "") -> LiveLoket:
         loket = LiveLoket(
@@ -1039,7 +1056,30 @@ def _draai_deelnemer(
         )
     if reden:
         regels.append(f"    gestopt vóór het eind: {reden}")
-    return opnieuw, regels
+    # Een verloren dag is niet meer goed te maken, maar hij moet wel opvallen: er draaide een run niet of niet op
+    # tijd. De melding blijft even staan, zodat ze een nieuwe poging van dezelfde run overleeft.
+    verloren = sum(
+        regel.get("soort") in (GEMIST, VERLOPEN) and nu - tekst_naar_tijd(regel["vastgelegd"]) <= MELD_VERLOREN
+        for regel in besluiten.regels
+    )
+    if verloren:
+        regels.append(
+            f"    LET OP: {verloren} keer een dag zonder besluit vastgelegd in de laatste "
+            f"{MELD_VERLOREN // timedelta(hours=1)} uur (gemist of niet op tijd)"
+        )
+    # Een beursdag waarop geen run tijdens de handel draaide, heeft geen koers en dus ook geen regel in het
+    # besluitenboek. De eerste run na de sluiting meldt hem.
+    beursdag = net_gesloten(nu)
+    for markt in markten:
+        begonnen = besluiten.begin(markt.naam)
+        if beursdag is None or markt.naam in MUNTEN or begonnen is None or beursdag <= date.fromisoformat(begonnen["dag"]):
+            continue
+        if einde is not None and beursdag > einde:
+            continue
+        if all(lat.dag_van(rij.tijd) != beursdag for rij in reeksen[markt.naam]):
+            verloren += 1
+            regels.append(f"    LET OP: {markt.naam} heeft van de handelsdag {beursdag} geen koers: er draaide geen run tijdens de handel")
+    return opnieuw, regels, verloren
 
 
 def draai(
@@ -1063,7 +1103,9 @@ def draai(
 
     Wat bij de ene deelnemer misgaat, houdt de andere niet tegen. Exitcodes: 0 klaar,
     1 er staat nog iets open en later opnieuw draaien kan helpen, 4 de bestanden horen
-    niet bij elkaar, 5 gestopt door een fout in de opzet, 6 er draait al een run.
+    niet bij elkaar, 5 gestopt door een fout in de opzet, 6 er draait al een run, 8
+    klaar, maar er is kort geleden een dag zonder besluit vastgelegd: een run draaide
+    niet of niet op tijd.
     """
     staat = Path(staat)
     klok = klok if klok is not None else (lambda: datetime.now(UTC))
@@ -1072,7 +1114,7 @@ def draai(
     try:
         with Slot(staat / SLOT, klok):
             reeksen, nieuw, problemen = werk_bij(markten, staat, bronnen, nu)
-            opnieuw, klopt_niet, opzet = False, False, False
+            opnieuw, klopt_niet, opzet, verloren = False, False, False, 0
             for markt in markten:
                 if markt.naam in problemen:
                     regels.append(f"  {markt.naam}: geen nieuwe koers ({problemen[markt.naam]})")
@@ -1081,7 +1123,7 @@ def draai(
                     regels.append(f"  {markt.naam}: {nieuw[markt.naam]} nieuwe koers{'en' if nieuw[markt.naam] > 1 else ''} in de reeks")
             for deelnemer in deelnemers:
                 try:
-                    later, meldingen = _draai_deelnemer(
+                    later, meldingen, zonder_besluit = _draai_deelnemer(
                         markten,
                         deelnemer,
                         staat,
@@ -1102,6 +1144,7 @@ def draai(
                     regels.append(f"  {deelnemer.naam}: gestopt door een fout in de opzet ({type(fout).__name__}): {zonder_getallen(fout)}")
                 else:
                     opnieuw = opnieuw or later
+                    verloren += zonder_besluit
                     regels += meldingen
     except Bezet as fout:
         return 6, "\n".join([*regels, f"  niet gedraaid: {fout}"])
@@ -1110,8 +1153,14 @@ def draai(
     if klopt_niet or opzet:
         regels.append("  Niet klaar: zoek eerst uit wat hierboven staat.")
         return (4 if klopt_niet else 5), "\n".join(regels)
-    regels.append("  Er staat nog iets open: later opnieuw draaien kan helpen." if opnieuw else "  Klaar.")
-    return (1 if opnieuw else 0), "\n".join(regels)
+    if opnieuw:
+        regels.append("  Er staat nog iets open: later opnieuw draaien kan helpen.")
+        return 1, "\n".join(regels)
+    if verloren:
+        regels.append("  Klaar, maar er is een dag verloren gegaan: zoek uit waarom een run niet of niet op tijd draaide.")
+        return 8, "\n".join(regels)
+    regels.append("  Klaar.")
+    return 0, "\n".join(regels)
 
 
 # --------------------------------------------------------------------------- meten

@@ -545,9 +545,12 @@ overgeslagen en genoemd; wat bij de ene deelnemer misgaat, houdt de andere niet 
 `scripts/live.sh` draait de run, probeert het na 10, 20 en 30 minuten opnieuw zolang er
 iets open staat, en stuurt de getuige naar de tak die de sessie meegeeft in
 `LIVE_GETUIGE_TAK` (de tak waarop zij zelf mag schrijven). De exitcodes van live: 0
-klaar, 1 er staat nog iets open, 2 geweigerd, 4 de bestanden horen niet bij elkaar, 5 een
-fout in de opzet, 6 er draait al een run, en van het script 7 als de getuige niet op
-GitHub staat. `meet` met `--zonder-lat` is een controle van de opstelling zonder uitslag,
+klaar, 1 er staat nog iets open, 2 geweigerd (ook als iemand wordt overgeslagen die al
+live was), 4 de bestanden horen niet bij elkaar, 5 een fout in de opzet, 6 er draait al
+een run, 8 klaar maar er is een dag verloren gegaan, en van het script 7 als de getuige
+niet op GitHub staat. Een verloren dag is niet goed te maken, maar hij valt zo meteen op:
+de eerste run erna meldt een dag zonder besluit, en de eerste run na de sluiting van de
+beurs meldt een beursdag waarop geen koers is opgevraagd. `meet` met `--zonder-lat` is een controle van de opstelling zonder uitslag,
 op elke dag; de lat rekent alleen op een aangemelde meetdag.
 
 ## Wat deze opstelling niet kan
