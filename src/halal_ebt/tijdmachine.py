@@ -16,6 +16,9 @@ strategie komt zo nooit bij het netwerk en het model nooit bij de wereld.
 De vingerafdruk van het dossier is een ketting: elke stap bouwt voort op alle stappen
 ervoor. Twee runs met dezelfde vingerafdruk op stap n hebben tot en met stap n letter
 voor letter hetzelfde gezien. Daarop rust de husseltest.
+
+``speel`` speelt een hele periode in één keer. Een ``Partij`` zet dezelfde stappen één
+voor één, voor wie meer werelden door elkaar laat lopen.
 """
 
 from __future__ import annotations
@@ -168,6 +171,116 @@ class _InApartProces:
         self._hier.close()
 
 
+class Partij:
+    """Eén run die stap voor stap gezet wordt.
+
+    ``speel`` zet alle stappen achter elkaar. Wie een paar werelden door elkaar wil laten
+    lopen, bijvoorbeeld vier markten in de volgorde van de klok, maakt per wereld een
+    partij en zet zelf de stappen. Elke stap doet hetzelfde als in ``speel``: het zicht ophalen,
+    de strategie laten beslissen, het besluit vastleggen en het dan pas laten toetsen.
+
+    Sluit een partij altijd af met ``sluit``: dan stopt het proces van de strategie en gaat
+    het logbestand dicht.
+    """
+
+    def __init__(
+        self,
+        wereld: Wereld,
+        strategie,
+        instellingen: dict | None = None,
+        *,
+        apart_proces: bool = True,
+        logpad: str | Path | None = None,
+        verboden_paden: Sequence[str] = (),
+        wachttijd: float = 120.0,
+        model=None,
+    ):
+        naam = strategie if isinstance(strategie, str) else type(strategie).__name__
+        self.wereld = wereld
+        self.stappen: list[dict] = []
+        self._ketting = "0" * 64
+        self._logbestand = None
+        if apart_proces:
+            if not isinstance(strategie, str):
+                raise ValueError("een strategie in een apart proces geef je op als 'module:Klasse'")
+            self._speler = _InApartProces(strategie, instellingen or {}, verboden_paden, wachttijd, model)
+        elif isinstance(strategie, str):
+            self._speler = _InDitProces(laad_strategie(strategie)(**(instellingen or {})), model)
+        else:
+            self._speler = _InDitProces(strategie, model)
+        try:
+            if logpad is not None:
+                self._logbestand = open(logpad, "a", encoding="utf-8", newline="\n")
+            self._schrijf(
+                {
+                    "soort": "kop",
+                    "strategie": naam,
+                    "instellingen": instellingen or {},
+                    "apart_proces": apart_proces,
+                    "kosten": wereld.kosten.naam,
+                    "uitvoerprijs": wereld.uitvoerprijs,
+                    "startkapitaal": wereld.startkapitaal,
+                }
+            )
+        except BaseException:
+            self.sluit()
+            raise
+
+    def _schrijf(self, regel: dict) -> None:
+        if self._logbestand is not None:
+            self._logbestand.write(vaste_json(regel).decode("utf-8") + "\n")
+            self._logbestand.flush()
+
+    @property
+    def volgend_moment(self) -> datetime | None:
+        """Het moment van de eerstvolgende stap, of ``None`` als de periode is afgelopen."""
+        return self.wereld.volgend_moment
+
+    def stap(self, stop_na: datetime | None = None) -> dict | None:
+        """Zet één stap en geef hem terug. Geeft ``None`` als de periode is afgelopen of ``stop_na`` voorbij is."""
+        if self._speler is None:
+            raise RuntimeError("deze partij is gesloten")
+        zicht = self.wereld.volgende()
+        if zicht is None:
+            return None
+        if stop_na is not None and tekst_naar_tijd(zicht["nu"]) > stop_na:
+            return None
+        ruw = vaste_json(zicht)
+        self._ketting = vingerafdruk(self._ketting.encode("ascii"), ruw)
+        besluit, verslag = self._speler.beslis(ruw)
+        stap = {"stap": len(self.stappen), "nu": zicht["nu"], "dossier": self._ketting, "besluit": besluit.als_dict()}
+        if verslag is not None:
+            self._schrijf({"soort": "model", "stap": stap["stap"], "nu": zicht["nu"], "verslag": verslag})
+        self._schrijf({"soort": "besluit", **stap})  # eerst vastleggen
+        if verslag is not None:
+            stap["model"] = verslag
+        stap["oordeel"] = self.wereld.verwerk(besluit)  # dan pas verder
+        self._schrijf({"soort": "oordeel", "stap": stap["stap"], "oordeel": stap["oordeel"]})
+        self.stappen.append(stap)
+        return stap
+
+    def sluit(self) -> None:
+        """Stop het proces van de strategie en doe het logbestand dicht. Mag vaker."""
+        speler, self._speler = self._speler, None
+        if speler is not None:
+            speler.sluit()
+        if self._logbestand is not None:
+            self._logbestand.close()
+            self._logbestand = None
+
+    def uitkomst(self) -> Uitkomst:
+        """Alles wat de run tot nu toe heeft opgeleverd."""
+        wereld = self.wereld
+        return Uitkomst(
+            stappen=list(self.stappen),
+            uitvoeringen=list(wereld.uitvoeringen),
+            verloop=list(wereld.verloop[: len(self.stappen)]),
+            startkapitaal=wereld.startkapitaal,
+            meldingen=list(wereld.meldingen),
+            notities=list(wereld.nieuwe_notities),
+        )
+
+
 def speel(
     wereld: Wereld,
     strategie,
@@ -191,65 +304,19 @@ def speel(
     object met ``beantwoord(vraag)``, dat een verslag teruggeeft met onder
     ``"antwoorden"`` per herhaling een object met de ``"tekst"`` van het antwoord.
     """
-    naam = strategie if isinstance(strategie, str) else type(strategie).__name__
-    if apart_proces:
-        if not isinstance(strategie, str):
-            raise ValueError("een strategie in een apart proces geef je op als 'module:Klasse'")
-        speler = _InApartProces(strategie, instellingen or {}, verboden_paden, wachttijd, model)
-    elif isinstance(strategie, str):
-        speler = _InDitProces(laad_strategie(strategie)(**(instellingen or {})), model)
-    else:
-        speler = _InDitProces(strategie, model)
-
-    logbestand = open(logpad, "a", encoding="utf-8", newline="\n") if logpad is not None else None
-
-    def schrijf(regel: dict) -> None:
-        if logbestand is not None:
-            logbestand.write(vaste_json(regel).decode("utf-8") + "\n")
-            logbestand.flush()
-
-    stappen: list[dict] = []
-    ketting = "0" * 64
-    try:
-        schrijf(
-            {
-                "soort": "kop",
-                "strategie": naam,
-                "instellingen": instellingen or {},
-                "apart_proces": apart_proces,
-                "kosten": wereld.kosten.naam,
-                "uitvoerprijs": wereld.uitvoerprijs,
-                "startkapitaal": wereld.startkapitaal,
-            }
-        )
-        while True:
-            zicht = wereld.volgende()
-            if zicht is None:
-                break
-            if stop_na is not None and tekst_naar_tijd(zicht["nu"]) > stop_na:
-                break
-            ruw = vaste_json(zicht)
-            ketting = vingerafdruk(ketting.encode("ascii"), ruw)
-            besluit, verslag = speler.beslis(ruw)
-            stap = {"stap": len(stappen), "nu": zicht["nu"], "dossier": ketting, "besluit": besluit.als_dict()}
-            if verslag is not None:
-                schrijf({"soort": "model", "stap": stap["stap"], "nu": zicht["nu"], "verslag": verslag})
-            schrijf({"soort": "besluit", **stap})  # eerst vastleggen
-            if verslag is not None:
-                stap["model"] = verslag
-            stap["oordeel"] = wereld.verwerk(besluit)  # dan pas verder
-            schrijf({"soort": "oordeel", "stap": stap["stap"], "oordeel": stap["oordeel"]})
-            stappen.append(stap)
-    finally:
-        speler.sluit()
-        if logbestand is not None:
-            logbestand.close()
-
-    return Uitkomst(
-        stappen=stappen,
-        uitvoeringen=list(wereld.uitvoeringen),
-        verloop=list(wereld.verloop[: len(stappen)]),
-        startkapitaal=wereld.startkapitaal,
-        meldingen=list(wereld.meldingen),
-        notities=list(wereld.nieuwe_notities),
+    partij = Partij(
+        wereld,
+        strategie,
+        instellingen,
+        apart_proces=apart_proces,
+        logpad=logpad,
+        verboden_paden=verboden_paden,
+        wachttijd=wachttijd,
+        model=model,
     )
+    try:
+        while partij.stap(stop_na) is not None:
+            pass
+    finally:
+        partij.sluit()
+    return partij.uitkomst()

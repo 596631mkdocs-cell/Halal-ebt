@@ -16,7 +16,7 @@ import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from ..kern import UTC, tijd_naar_tekst, vaste_json
 
@@ -103,9 +103,20 @@ class Kostenteller:
     ``eenmalig`` noemt de spelers voor wie het plafond niet per maand geldt maar voor
     alles samen, zoals een arena die één keer draait: wat zij kosten telt op, in welke
     maand het ook valt.
+
+    ``telt_mee`` koppelt zo'n eenmalige post aan een post met een maandplafond. Wat op de
+    eenmalige post geboekt wordt, telt dan ook voor dat maandplafond, in de kalendermaand
+    van de boeking. Zo valt het naspelen onder twee plafonds tegelijk: wat de arena in
+    totaal mag kosten, en wat de deelnemer per nagespeelde maand mag kosten.
     """
 
-    def __init__(self, pad: str | Path, plafond: dict[str, float], eenmalig: Iterable[str] = ()):
+    def __init__(
+        self,
+        pad: str | Path,
+        plafond: dict[str, float],
+        eenmalig: Iterable[str] = (),
+        telt_mee: Mapping[str, str] | None = None,
+    ):
         for speler, bedrag in plafond.items():
             if bedrag < 0:
                 raise ValueError(f"het plafond van {speler} kan niet negatief zijn")
@@ -114,6 +125,12 @@ class Kostenteller:
         self.eenmalig = frozenset(eenmalig)
         if not self.eenmalig <= set(self.plafond):
             raise ValueError("een eenmalig plafond hoort bij een speler met een plafond")
+        self.telt_mee = dict(telt_mee or {})
+        for post, maandpost in self.telt_mee.items():
+            if post not in self.eenmalig:
+                raise ValueError(f"alleen een eenmalige post kan ook voor een maandplafond meetellen, {post!r} is dat niet")
+            if maandpost not in self.plafond or maandpost in self.eenmalig:
+                raise ValueError(f"{maandpost!r} is geen post met een maandplafond")
         self._per_maand: dict[tuple[str, str], float] = {}
         if self.pad.exists():
             with open(self.pad, encoding="utf-8") as bestand:
@@ -122,11 +139,13 @@ class Kostenteller:
                         continue
                     try:
                         post = json.loads(regel)
-                        sleutel = self._sleutel(post["speler"], post["tijd"][:7])
+                        speler, maand = post["speler"], post["tijd"][:7]
                         bedrag = float(post["dollar"])
+                        if not isinstance(speler, str):
+                            raise TypeError("de speler is geen tekst")
                     except (ValueError, KeyError, TypeError) as fout:
                         raise ValueError(f"{self.pad}, regel {nummer}: onleesbare post in het kasboek") from fout
-                    self._per_maand[sleutel] = self._per_maand.get(sleutel, 0.0) + bedrag
+                    self._tel_bij(speler, maand, bedrag)
 
     @staticmethod
     def _maand(tijd: datetime) -> str:
@@ -135,18 +154,45 @@ class Kostenteller:
     def _sleutel(self, speler: str, maand: str) -> tuple[str, str]:
         return (speler, "" if speler in self.eenmalig else maand)
 
+    def _tel_bij(self, speler: str, maand: str, bedrag: float) -> None:
+        sleutels = [self._sleutel(speler, maand)]
+        if speler in self.telt_mee:
+            sleutels.append((self.telt_mee[speler], maand))  # ook voor het maandplafond van de deelnemer
+        for sleutel in sleutels:
+            self._per_maand[sleutel] = self._per_maand.get(sleutel, 0.0) + bedrag
+
     def uitgegeven(self, speler: str, tijd: datetime) -> float:
         """Wat deze speler in de kalendermaand van ``tijd`` al heeft gekost; bij een eenmalig plafond alles samen."""
         return self._per_maand.get(self._sleutel(speler, self._maand(tijd)), 0.0)
 
     def ruimte(self, speler: str, tijd: datetime) -> float:
+        """Wat er nog onder het plafond past. Valt de post onder twee plafonds, dan telt de krapste."""
         if speler not in self.plafond:
             raise ValueError(f"voor {speler!r} ligt geen plafond vast")
-        return self.plafond[speler] - self.uitgegeven(speler, tijd)
+        ruimte = self.plafond[speler] - self.uitgegeven(speler, tijd)
+        maandpost = self.telt_mee.get(speler)
+        if maandpost is not None:
+            ruimte = min(ruimte, self.plafond[maandpost] - self.uitgegeven(maandpost, tijd))
+        return ruimte
+
+    def knelpunt(self, speler: str, tijd: datetime, hoogstens: float) -> str | None:
+        """Welk plafond een uitgave van hoogstens dit bedrag tegenhoudt: ``"maand"``, ``"eenmalig"`` of ``None``.
+
+        Valt een post onder twee plafonds en houden ze de uitgave allebei tegen, dan geldt
+        het maandplafond. Dat gaat de volgende maand weer open; een eenmalig plafond niet.
+        """
+        if speler not in self.plafond:
+            raise ValueError(f"voor {speler!r} ligt geen plafond vast")
+        maandpost = self.telt_mee.get(speler, None if speler in self.eenmalig else speler)
+        if maandpost is not None and hoogstens > self.plafond[maandpost] - self.uitgegeven(maandpost, tijd) + 1e-12:
+            return "maand"
+        if speler in self.eenmalig and hoogstens > self.plafond[speler] - self.uitgegeven(speler, tijd) + 1e-12:
+            return "eenmalig"
+        return None
 
     def mag(self, speler: str, tijd: datetime, hoogstens: float) -> bool:
-        """Past een uitgave van hoogstens dit bedrag nog onder het plafond?"""
-        return hoogstens <= self.ruimte(speler, tijd) + 1e-12
+        """Past een uitgave van hoogstens dit bedrag nog onder elk plafond dat voor deze speler geldt?"""
+        return self.knelpunt(speler, tijd, hoogstens) is None
 
     def boek(self, speler: str, model: str, tijd: datetime, verbruik: Verbruik, waarvoor: str) -> float:
         """Schrijf één aanroep bij en geef terug wat hij kostte."""
@@ -166,6 +212,5 @@ class Kostenteller:
             bestand.write(vaste_json(post).decode("utf-8") + "\n")
             bestand.flush()
             os.fsync(bestand.fileno())
-        sleutel = self._sleutel(speler, self._maand(tijd))
-        self._per_maand[sleutel] = self._per_maand.get(sleutel, 0.0) + bedrag
+        self._tel_bij(speler, self._maand(tijd), bedrag)
         return bedrag

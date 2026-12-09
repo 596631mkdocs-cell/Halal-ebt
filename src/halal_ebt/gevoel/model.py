@@ -120,13 +120,18 @@ class Modelkamer:
         self._slot = threading.Lock()
         self._uitstaand: list[float] = []  # de hoogste prijs van elke vraag die nu loopt
 
-    def beantwoord(self, vraag: Vraag) -> dict:
-        """Leg de vraag voor en geef het verslag terug. Er komt altijd één regel per herhaling."""
-        nu = self._klok()
-        hoogstens = hoogstens_dollar(
-            self.model.naam, self.model.prompt_tokens(vraag), self.max_uitvoer, vraag.herhalingen
-        )
-        verslag = {
+    def hoogstens(self, vraag: Vraag) -> float:
+        """Wat deze vraag in het ongunstigste geval kost: daar rekent het plafond mee."""
+        return hoogstens_dollar(self.model.naam, self.model.prompt_tokens(vraag), self.max_uitvoer, vraag.herhalingen)
+
+    def knelpunt(self, vraag: Vraag) -> str | None:
+        """Welk plafond deze vraag nu zou tegenhouden: ``"maand"``, ``"eenmalig"`` of ``None``. Vraagt en boekt niets."""
+        nu, hoogstens = self._klok(), self.hoogstens(vraag)
+        with self._slot:
+            return self.teller.knelpunt(self.post, nu, hoogstens + sum(self._uitstaand))
+
+    def _kop(self, vraag: Vraag, nu: datetime, hoogstens: float) -> dict:
+        return {
             "post": self.post,
             "model": self.model.naam,
             "tijd": tijd_naar_tekst(nu),
@@ -139,22 +144,43 @@ class Modelkamer:
             "max_uitvoer": self.max_uitvoer,
             "hoogstens_dollar": hoogstens,
         }
+
+    def niet_gevraagd(self, vraag: Vraag, melding: str, plafond: str | None = None) -> dict:
+        """Het verslag van een vraag die niet gesteld is: geen antwoord, geen kosten, en in ``melding`` waarom niet.
+
+        ``plafond`` zegt welk plafond de vraag tegenhield: ``"maand"`` of ``"eenmalig"``.
+        """
+        return self._geen(self._kop(vraag, self._klok(), self.hoogstens(vraag)), melding, plafond)
+
+    @staticmethod
+    def _geen(kop: dict, melding: str, plafond: str | None) -> dict:
+        geen = {"tekst": None, "verbruik": None, "dollar": 0.0, "opmerking": "niet gevraagd: plafond", "kenmerk": ""}
+        return {
+            **kop,
+            "antwoorden": [dict(geen) for _ in range(kop["vraag"]["herhalingen"])],
+            "dollar": 0.0,
+            "melding": melding,
+            "plafond": plafond,
+        }
+
+    def beantwoord(self, vraag: Vraag) -> dict:
+        """Leg de vraag voor en geef het verslag terug. Er komt altijd één regel per herhaling."""
+        nu, hoogstens = self._klok(), self.hoogstens(vraag)
+        verslag = self._kop(vraag, nu, hoogstens)
         with self._slot:
             ruimte = self.teller.ruimte(self.post, nu) - sum(self._uitstaand)
-            past = self.teller.mag(self.post, nu, hoogstens + sum(self._uitstaand))
-            if past:
+            knel = self.teller.knelpunt(self.post, nu, hoogstens + sum(self._uitstaand))
+            if knel is None:
                 self._uitstaand.append(hoogstens)
-        if not past:
-            geen = {"tekst": None, "verbruik": None, "dollar": 0.0, "opmerking": "niet gevraagd: plafond", "kenmerk": ""}
-            return {
-                **verslag,
-                "antwoorden": [dict(geen) for _ in range(vraag.herhalingen)],
-                "dollar": 0.0,
-                "melding": (
-                    f"plafond bereikt: deze vraag kan hoogstens {hoogstens:.4f} dollar kosten en "
-                    f"{self.post} heeft nog {ruimte:.4f} dollar onder zijn plafond; er is niets gevraagd"
-                ),
-            }
+        if knel is not None:
+            soort = "het maandplafond" if knel == "maand" else "het eenmalige plafond"
+            return self._geen(
+                verslag,
+                f"plafond bereikt: deze vraag kan hoogstens {hoogstens:.4f} dollar kosten en "
+                f"{self.post} heeft nog {ruimte:.4f} dollar onder zijn plafond ({soort} houdt haar tegen); "
+                "er is niets gevraagd",
+                knel,
+            )
 
         try:
             antwoorden = list(self.model.stel(vraag, self.max_uitvoer))
@@ -242,9 +268,17 @@ class Antwoordenboek:
     def __len__(self) -> int:
         return len(self._bekend)
 
+    def _sleutel(self, vraag: Vraag) -> tuple:
+        return (self.kamer.post, self.kamer.model.naam, self.kamer.max_uitvoer, vraag.afdruk(), vraag.herhalingen)
+
+    def kent(self, vraag: Vraag) -> bool:
+        """Staat het antwoord op deze vraag al in het boek? Vraagt niets."""
+        with self._slot:
+            return self._sleutel(vraag) in self._bekend
+
     def beantwoord(self, vraag: Vraag) -> dict:
         """Geef het bewaarde verslag terug, of leg de vraag voor aan de modelkamer en bewaar wat eruit komt."""
-        sleutel = (self.kamer.post, self.kamer.model.naam, self.kamer.max_uitvoer, vraag.afdruk(), vraag.herhalingen)
+        sleutel = self._sleutel(vraag)
         while True:
             with self._slot:
                 if sleutel in self._bekend:

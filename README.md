@@ -449,6 +449,29 @@ alleen dat de opstelling werkt, en niets over wat de handelaar kan.
   meet of de gekozen positie samenhangt met de dag erna, op echte stukken wel en op
   kopieën niet, en of het model de jaren herkent. Welke dagen getrokken worden, volgt
   uit een zaad dat in de voorregistratie staat.
+- **Het naspelen** (`gevoel/naspelen.py`) laat de handelaar de maanden na zijn
+  kennisgrens naspelen, dag voor dag, op zijn vier markten tegelijk. De vier werelden
+  lopen door elkaar in de volgorde van de klok, omdat ze het geld voor het model delen:
+  het maandplafond geldt per nagespeelde maand over de vier markten samen, en raakt het
+  eenmalige plafond van de arena op, dan komt er vanaf die dag op geen enkele markt nog
+  een besluit. Op dezelfde dagen spelen vasthouden, de regel van spoor B en de
+  willekeurige instapper. Het hoofdproces rekent alles na, ook dat dezelfde voorstellen
+  opnieuw dezelfde orders geven. Een run die netjes stopt of afbreekt, begint opnieuw
+  bij de eerste dag en haalt alles wat al gevraagd is uit het antwoordenboek.
+- **Een run die hard afbreekt.** Vóór elke vraag van het naspelen ligt er een merkteken
+  op schijf. Valt de machine uit terwijl een vraag bij het model ligt, dan is onbekend
+  wat het antwoordde en wat het kostte. De volgende run stelt die vraag niet opnieuw: ze
+  telt als vijf keer geen antwoord, en het hoogste bedrag dat ze kan hebben gekost gaat
+  het kasboek in. Zo staat het kasboek nooit lager dan de rekening.
+- **De lat** (`gevoel/lat.py`) is de puntentelling van het duel uit de voorregistratie:
+  zes punten, in euro over de vier potjes samen en na alle kosten, ook die van het model.
+  De koersen van het naspelen vallen in de kluisperiode van de vaste regels. De uitslag
+  noemt daarom alleen verschillen met vasthouden en geen koersverloop.
+- **De generale repetitie** (`gevoel/generale.py`) speelt het oude jaar van het oefenen
+  na met precies de code van het naspelen en met het nepmodel. Per deelnemer vier runs:
+  één die met opzet netjes stopt, één die hard afbreekt midden in een vraag, één die
+  verdergaat en één die alleen narekent uit het antwoordenboek. Het naspelen zelf draait
+  per deelnemer maar één keer; wat er mis kan gaan in de opstelling, moet hier blijken.
 
 De echte aansluiting (`gevoel/claude.py`) gebruikt de officiële SDK van Anthropic en leest
 de sleutel uit de omgevingsvariabele `DUEL_CLAUDE_KEY`. Een sleutel hoort nooit in deze
@@ -460,7 +483,10 @@ python -m halal_ebt.gevoel.proef --uit MAP   # de proefmeting op verzonnen koers
 python -m halal_ebt.gevoel.draai voorbereiding --data MAP           # vingerafdrukken en maandbeweging; geen model
 python -m halal_ebt.gevoel.draai geheugentest --data MAP --uit MAP  # kost echt geld
 python -m halal_ebt.gevoel.draai oefenen --data MAP --uit LEGE_MAP  # nepmodel; kost niets
+python -m halal_ebt.gevoel.draai generale --data MAP --uit LEGE_MAP # nepmodel; kost niets
 python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP --minuten 100   # kost echt geld
+python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 --minuten 100  # kost echt geld; één keer
+python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 --narekenen    # vraagt niets
 ```
 
 De geheugentest, het oefenen en de blinde proef weigeren zolang de deelnemer niet in het
@@ -472,6 +498,15 @@ vraag twee keer te stellen. Zo wordt een run nooit van buiten afgebroken terwijl
 betaalde vraag onderweg is. De deelnemers met hun model, denkniveau
 en plafonds staan in `gevoel/deelnemers.py`; een test houdt ze gelijk aan de voorregistratie.
 Elke arena die één keer draait heeft een eigen plafond in echt geld.
+
+Het naspelen is een kluistoets en draait per deelnemer één keer. Het commando weigert
+zolang er iets ontbreekt in het logboek: de uitslag van de geheugentest (daar begint de
+schone tijd), de generale repetitie en haar uitslag, de inrichting van het naspelen (de
+keuzes die de voorregistratie openlaat, per markt de eerste en de laatste dag en de
+vingerafdruk van de data) en de aanmelding als kluistoets. Het schrijft zelf niets in het
+logboek. Ook hier stopt `--minuten` netjes vóór een nieuwe vraag, met exitcode 3. De
+exitcodes: 0 klaar, 1 gestopt vóór het eind, 2 geweigerd, 3 de tijdslimiet, 4 klaar maar
+een controle klopt niet.
 
 ## Wat deze opstelling niet kan
 
@@ -506,8 +541,8 @@ Elke arena die één keer draait heeft een eigen plafond in echt geld.
 
 - Een groepstoets voor paren. H2 zakte al in de ontwikkeltoets en had haar niet nodig;
   een volgende regel op een paar wel.
-- Het naspelen van de handelaar op gevoel met de puntentelling van het duel, en de
-  dagelijkse run voor live.
+- De dagelijkse run voor live op papier, met het papieren kasboek. Het naspelen is
+  gebouwd en getest op verzonnen koersen, maar heeft nog niet gedraaid.
 - Grenzen op dagverlies en terugval.
 
 ## Indeling
@@ -516,7 +551,7 @@ Elke arena die één keer draait heeft een eigen plafond in echt geld.
 src/halal_ebt/
   kern.py          koers, waarneming, besluit en vaste JSON
   wereld.py        bewaart alle data, toont per stap wat toen bekend was, voert uit met kosten
-  tijdmachine.py   speelt een periode af en legt elk besluit vast
+  tijdmachine.py   speelt een periode af en legt elk besluit vast, in één keer of stap voor stap
   werker.py        het proces van de strategie, met de struikeldraad
   bewakers.py      de sharia-bewaker en de risicobewaker
   kosten.py        het kostenmodel, ook voor de toets met dubbele kosten
@@ -532,7 +567,8 @@ src/halal_ebt/
   zelftest.py      de test van de test
   regels/          H1, H2, C1 en de twee tegenstanders
   gevoel/          de handelaar op gevoel: opdracht en dossier, formulier, modelkamer, kostenteller,
-                   proefmeting, de vier markten, geheugentest, oefenen en blinde proef
+                   proefmeting, de vier markten, geheugentest, oefenen, blinde proef, naspelen,
+                   de lat van het duel en de generale repetitie
 logboek/           het logboek en de voorregistraties
 onderzoek/         de ijking van de groepstoets op kunstmatige markten
 tests/             de tests

@@ -2,13 +2,14 @@
 
 import json
 import time
+from datetime import date
 
 import pytest
 
 import hulp
-from halal_ebt.kern import Besluit, vaste_json, vingerafdruk
+from halal_ebt.kern import Besluit, tekst_naar_tijd, vaste_json, vingerafdruk
 from halal_ebt.kunstdata import toevalspad
-from halal_ebt.tijdmachine import StrategieFout, speel
+from halal_ebt.tijdmachine import Partij, StrategieFout, speel
 from halal_ebt.wereld import Wereld
 from hulp import Script, dagkoers
 
@@ -101,6 +102,102 @@ def test_stop_na_breekt_de_run_af():
     koersen = [dagkoers(dag, 100, 100) for dag in range(1, 11)]
     uitkomst = speel(Wereld(koersen), Script(), apart_proces=False, stop_na=koersen[4].tijd)
     assert len(uitkomst.stappen) == 5 and len(uitkomst.verloop) == 5
+
+
+def _zet_alle_stappen(partij: Partij) -> list[dict]:
+    stappen = []
+    try:
+        while (stap := partij.stap()) is not None:
+            stappen.append(stap)
+    finally:
+        partij.sluit()
+    return stappen
+
+
+@pytest.mark.parametrize("apart_proces", [True, False])
+def test_een_partij_zet_stap_voor_stap_wat_speel_in_een_keer_zet(tmp_path, apart_proces):
+    koersen = toevalspad(300, 5)
+    instellingen = {"instrument": "KUNST", "zaad": 3, "kans_in": 0.2, "kans_uit": 0.2}
+    heel = speel(Wereld(koersen), WILLEKEURIG, instellingen, apart_proces=apart_proces, logpad=tmp_path / "heel.jsonl")
+    partij = Partij(
+        Wereld(koersen), WILLEKEURIG, instellingen, apart_proces=apart_proces, logpad=tmp_path / "stappen.jsonl"
+    )
+    stappen = _zet_alle_stappen(partij)
+    assert stappen == heel.stappen and len(stappen) == 300
+    assert partij.uitkomst() == heel and len(heel.uitvoeringen) > 20
+    assert (tmp_path / "stappen.jsonl").read_bytes() == (tmp_path / "heel.jsonl").read_bytes()
+    assert partij.volgend_moment is None
+
+
+def test_twee_partijen_door_elkaar_spelen_elk_hun_eigen_spel():
+    """Vier markten in klokvolgorde is niets anders dan dit: wie het eerst aan de beurt is, zet een stap."""
+    werkdagen = toevalspad(60, 5, instrument="A", begin=date(2024, 1, 1))
+    elke_dag = toevalspad(80, 6, instrument="B", begin=date(2024, 1, 1), zeven_dagen=True)
+    knoppen = {"zaad": 3, "kans_in": 0.3, "kans_uit": 0.3}
+    los = [
+        speel(Wereld(koersen), WILLEKEURIG, {"instrument": naam, **knoppen}, apart_proces=False)
+        for naam, koersen in (("A", werkdagen), ("B", elke_dag))
+    ]
+    partijen = [
+        Partij(Wereld(koersen), WILLEKEURIG, {"instrument": naam, **knoppen}, apart_proces=False)
+        for naam, koersen in (("A", werkdagen), ("B", elke_dag))
+    ]
+    volgorde = []
+    try:
+        while True:
+            klaar = [(partij.volgend_moment, nummer) for nummer, partij in enumerate(partijen) if partij.volgend_moment]
+            if not klaar:
+                break
+            moment, nummer = min(klaar)
+            stap = partijen[nummer].stap()
+            assert tekst_naar_tijd(stap["nu"]) == moment
+            volgorde.append((moment, nummer))
+    finally:
+        for partij in partijen:
+            partij.sluit()
+    assert volgorde == sorted(volgorde) and {nummer for _, nummer in volgorde} == {0, 1}
+    assert [nummer for _, nummer in volgorde] != sorted(nummer for _, nummer in volgorde)  # echt door elkaar
+    assert [partij.uitkomst() for partij in partijen] == los
+    assert all(len(uitkomst.uitvoeringen) > 5 for uitkomst in los)
+
+
+def test_een_gesloten_partij_zet_geen_stap_meer(tmp_path):
+    pad = tmp_path / "run.jsonl"
+    partij = Partij(Wereld(DRIE_DAGEN), Script([KOOP]), apart_proces=False, logpad=pad)
+    assert partij.volgend_moment == DRIE_DAGEN[0].tijd
+    assert partij.stap()["nu"] == "2024-01-01T16:30:00Z"
+    assert partij.volgend_moment == DRIE_DAGEN[1].tijd
+    partij.sluit()
+    partij.sluit()  # mag vaker
+    with pytest.raises(RuntimeError, match="gesloten"):
+        partij.stap()
+    assert partij.volgend_moment == DRIE_DAGEN[1].tijd  # de wereld is niet verder gezet
+    uitkomst = partij.uitkomst()
+    assert len(uitkomst.stappen) == len(uitkomst.verloop) == 1
+    assert [json.loads(regel)["soort"] for regel in pad.read_text(encoding="utf-8").splitlines()] == [
+        "kop",
+        "besluit",
+        "oordeel",
+    ]
+
+
+def test_een_partij_die_niet_kan_beginnen_laat_niets_open(tmp_path):
+    with pytest.raises(ValueError):
+        Partij(Wereld(DRIE_DAGEN), Script())  # een object kan niet naar een ander proces
+    with pytest.raises(OSError):
+        Partij(Wereld(DRIE_DAGEN), WILLEKEURIG, {"instrument": "X", "zaad": 1}, logpad=tmp_path / "bestaat" / "niet.jsonl")
+
+
+def test_een_partij_stopt_na_het_opgegeven_moment():
+    koersen = [dagkoers(dag, 100, 100) for dag in range(1, 11)]
+    partij = Partij(Wereld(koersen), Script(), apart_proces=False)
+    try:
+        gezet = 0
+        while partij.stap(koersen[4].tijd) is not None:
+            gezet += 1
+    finally:
+        partij.sluit()
+    assert gezet == 5 and len(partij.uitkomst().verloop) == 5
 
 
 def test_een_apart_proces_begint_met_een_leeg_geheugen(monkeypatch):

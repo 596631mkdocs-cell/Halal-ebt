@@ -1,25 +1,38 @@
 """De commando's die de arena's van de handelaar op gevoel op echte koersen draaien.
 
 Hier komen de echte data, het model en het logboek samen. De modules ``geheugen``,
-``oefenen`` en ``blind`` rekenen alleen. Dit bestand leest de koersbestanden, bewaakt de
-eenmalige plafonds en schrijft de uitslag weg.
+``oefenen``, ``blind``, ``naspelen`` en ``generale`` rekenen alleen. Dit bestand leest de
+koersbestanden, bewaakt wat er vooraf in het logboek moet staan en schrijft de uitslag
+weg.
 
     python -m halal_ebt.gevoel.draai voorbereiding --data MAP
     python -m halal_ebt.gevoel.draai geheugentest --data MAP --uit MAP
     python -m halal_ebt.gevoel.draai oefenen --data MAP --uit MAP
+    python -m halal_ebt.gevoel.draai generale --data MAP --uit MAP
     python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP [--minuten N]
+    python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 [--minuten N] [--narekenen]
 
 ``voorbereiding`` roept geen model aan. Ze rekent uit wat vóór de eerste meting het
 logboek in gaat: de vingerafdruk van de data, de maandbeweging per markt en de
-vingerafdruk van de getrokken stukken. ``oefenen`` roept ook geen model aan: de handelaar
-speelt een oud jaar na met een nepmodel, en het verslag bevat alleen aantallen en
-controles. De geheugentest en de blinde proef kosten echt geld. Alle drie weigeren zolang
-de deelnemer niet in het logboek staat, of zolang de data een andere is dan daar is
-vastgelegd: eerst opschrijven, dan meten.
+vingerafdruk van de getrokken stukken. ``oefenen`` en ``generale`` roepen ook geen model
+aan: de handelaar speelt een oud jaar na met een nepmodel, en het verslag bevat alleen
+aantallen en controles. De geheugentest, de blinde proef en het naspelen kosten echt
+geld. Ze weigeren zolang de deelnemer niet in het logboek staat, of zolang de data een
+andere is dan daar is vastgelegd: eerst opschrijven, dan meten.
+
+Het naspelen draait per deelnemer één keer en is een kluistoets. Het begint pas als de
+generale repetitie met haar uitslag en de inrichting in het logboek staan en de toets
+daar is aangemeld. Het commando schrijft zelf niets in het logboek. Stopt een run vóór
+het eind, dan gaat een volgende run verder met de antwoorden die er al liggen.
 
 In wat hier wordt afgedrukt en weggeschreven staat van de jaren na de ontwikkelperiode
-geen enkele koers. De antwoorden van het model staan alleen in het antwoordenboek; dat
-is er om verder te kunnen na een afgebroken run, niet om te lezen.
+geen enkele koers. Het naspelen meldt alleen aantallen, kosten en verschillen. De
+antwoorden van het model staan alleen in het antwoordenboek; dat is er om verder te
+kunnen na een afgebroken run en om na te rekenen, niet om te lezen.
+
+Exitcodes: 0 klaar, 1 gestopt vóór het eind (later opnieuw draaien), 2 geweigerd, 3 netjes
+gestopt op de tijdslimiet (meteen opnieuw draaien kan), 4 klaar maar een controle klopt
+niet.
 """
 
 from __future__ import annotations
@@ -35,14 +48,16 @@ from typing import Callable, Iterable, Mapping, Sequence
 from .. import laders
 from ..kern import UTC, Koers, Vraag, vaste_json, vingerafdruk
 from ..logboek import Logboek
-from . import blind, geheugen, markten, oefenen
+from . import blind, geheugen, generale, markten, naspelen, oefenen
 from .deelnemers import A1, BLIND, DEELNEMERS, GEHEUGENTEST, MAX_UITVOER_GEHEUGENTEST, Deelnemer
 from .dossier import OPDRACHT
 from .kostenteller import Kostenteller
-from .model import Antwoordenboek, Modelkamer
+from .model import Antwoordenboek, Modelkamer, NepModel
 from .samenvoegen import HERHALINGEN
 
 ONDERWERP = "data van de geheugentest en de blinde proef"
+ONDERWERP_GEHEUGENTEST = "uitslag van de geheugentest"  # per deelnemer, met het begin van zijn schone tijd
+ONDERWERP_NASPELEN = "inrichting van het naspelen"  # per deelnemer: de eerste en de laatste dag en de data
 STORING_OP_RIJ = 3  # zoveel vragen achter elkaar zonder antwoord van de API, en de run stopt
 TEGELIJK = 4  # zoveel vragen van de blinde proef lopen naast elkaar
 TIJD_OM = "de tijd voor deze run is om"  # zo begint de reden als een run op zijn tijdslimiet stopt
@@ -185,6 +200,81 @@ def vastgelegd_oefenen(logboek: Logboek) -> dict:
     if keuze.get("vast") != oefenen.vast():
         raise Geweigerd(f"het jaar, het zaad of het nepmodel is in de code anders dan in het logboek ({oefenen.ONDERWERP})")
     return keuze
+
+
+def vastgelegd_generale(logboek: Logboek) -> dict:
+    """De keuzes voor de generale repetitie uit het logboek, nadat is nagegaan dat de code dezelfde gebruikt."""
+    keuze = logboek.vastgelegd(A1.naam).get(generale.ONDERWERP)
+    if keuze is None:
+        raise Geweigerd(
+            f"in het logboek staat bij {A1.naam} geen vastlegging van: {generale.ONDERWERP}; eerst opschrijven, dan repeteren"
+        )
+    if keuze.get("vast") != generale.vast():
+        raise Geweigerd(f"de keuzes in de code zijn anders dan in het logboek ({generale.ONDERWERP})")
+    return keuze
+
+
+def vingerafdrukken(map_: str | Path) -> dict[str, str]:
+    """De vingerafdruk van elk bestand waar de vier reeksen uit komen."""
+    map_ = Path(map_)
+    return {naam: vingerafdruk((map_ / naam).read_bytes()) for naam in bestanden(map_)}
+
+
+def vastgelegd_naspelen(logboek: Logboek, deelnemer: Deelnemer, map_: str | Path, *, narekenen: bool = False) -> dict:
+    """De eerste dag en per markt de laatste dag van het naspelen, nadat is nagegaan dat het mag draaien.
+
+    Het naspelen mag alleen als de deelnemer in het logboek staat met een schone tijd uit
+    de geheugentest, de generale repetitie er staat met de keuzes van de code en met een
+    uitslag waarin de opstelling voor hem werkte, de inrichting er staat met dezelfde
+    keuzes als in de code en dezelfde data als in ``map_``, en de toets is aangemeld als
+    kluistoets. Heeft die toets al een uitkomst, dan mag er alleen nog nagerekend worden.
+    """
+    fouten = logboek.controleer()
+    if fouten:
+        raise Geweigerd("het logboek klopt niet: " + fouten[0])
+    regels, naam = logboek.regels(), deelnemer.naam
+    if not any(regel["soort"] == "hypothese" and regel["inhoud"]["hypothese"] == naam for regel in regels):
+        raise Geweigerd(f"{naam} staat niet in het logboek: eerst vastleggen, dan meten")
+    vast = logboek.vastgelegd(naam)
+    geheugentest = vast.get(ONDERWERP_GEHEUGENTEST)
+    if geheugentest is None:
+        raise Geweigerd(f"in het logboek staat bij {naam} geen vastlegging van: {ONDERWERP_GEHEUGENTEST}")
+    schoon = geheugentest.get("schone_tijd_begint")
+    if not schoon:
+        raise Geweigerd(f"{naam} heeft geen schone tijd: hij speelt niet na en zijn bewijs begint bij live")
+    repetitie, uitslag = vast.get(generale.ONDERWERP), vast.get(generale.ONDERWERP_UITSLAG)
+    if repetitie is None or repetitie.get("vast") != generale.vast():
+        raise Geweigerd(
+            f"in het logboek staat bij {naam} geen generale repetitie met de keuzes van de code ({generale.ONDERWERP}): "
+            "eerst repeteren, dan naspelen"
+        )
+    if uitslag is None or uitslag.get("werkt") is not True:
+        raise Geweigerd(
+            f"in het logboek staat bij {naam} geen generale repetitie waarin de opstelling werkte "
+            f"({generale.ONDERWERP_UITSLAG})"
+        )
+    inrichting = vast.get(ONDERWERP_NASPELEN)
+    if inrichting is None:
+        raise Geweigerd(f"in het logboek staat bij {naam} geen vastlegging van: {ONDERWERP_NASPELEN}")
+    if inrichting.get("vast") != naspelen.vast():
+        raise Geweigerd(f"de keuzes in de code zijn anders dan in het logboek ({ONDERWERP_NASPELEN})")
+    if inrichting.get("eerste") != schoon:
+        raise Geweigerd(f"het naspelen van {naam} begint volgens het logboek niet op de eerste dag van zijn schone tijd")
+    if not isinstance(inrichting.get("laatste"), dict) or sorted(inrichting["laatste"]) != sorted(markten.VOLGORDE):
+        raise Geweigerd(f"in het logboek staat niet voor elke markt de laatste dag van het naspelen ({ONDERWERP_NASPELEN})")
+    if inrichting.get("bestanden") != vingerafdrukken(map_):
+        raise Geweigerd("de bestanden zijn niet dezelfde als in het logboek; leg de data opnieuw vast of zet de oude terug")
+    aangemeld = [regel for regel in logboek.pogingen(naam) if regel["inhoud"].get("kluis")]
+    if not aangemeld:
+        raise Geweigerd(f"het naspelen van {naam} is nog niet aangemeld als kluistoets: eerst aanmelden, dan draaien")
+    klaar = {regel["inhoud"]["poging"] for regel in regels if regel["soort"] == "uitkomst"}
+    if aangemeld[0]["nr"] in klaar and not narekenen:
+        raise Geweigerd(f"het naspelen van {naam} heeft al een uitkomst: het draait per deelnemer één keer")
+    return {
+        "eerste": date.fromisoformat(schoon),
+        "laatste": {markt: date.fromisoformat(dag) for markt, dag in inrichting["laatste"].items()},
+        "poging": aangemeld[0]["nr"],
+    }
 
 
 # ------------------------------------------------------------------ de geheugentest
@@ -369,6 +459,52 @@ def draai_blind(
     return verslag
 
 
+# --------------------------------------------------------------------- het naspelen
+
+
+def draai_naspelen(
+    deelnemer: Deelnemer,
+    map_: str | Path,
+    uit: str | Path,
+    vast: dict,
+    maak_model: Callable[[Deelnemer], object],
+    *,
+    minuten: float | None = None,
+    narekenen: bool = False,
+    meld: Callable[[str], None] | None = None,
+) -> tuple[int, str]:
+    """Laat één deelnemer naspelen op de echte koersen in ``map_``. Geeft de exitcode en wat er te melden is.
+
+    ``vast`` komt uit ``vastgelegd_naspelen``. Is de run klaar, dan staat de uitslag in
+    ``uit``. Met ``narekenen`` wordt er niets gevraagd en niets weggeschreven: de uitslag
+    volgt dan opnieuw uit het antwoordenboek.
+    """
+    map_ = Path(map_)
+    if narekenen:
+        maak_model = lambda wie: NepModel(wie.model, lambda vraag, nummer: None)  # noqa: E731 - wordt nooit gevraagd
+    try:
+        nagespeeld = naspelen.naspeel(
+            markten.markten(map_),
+            deelnemer,
+            uit,
+            eerste=vast["eerste"],
+            laatste=vast["laatste"],
+            maak_model=maak_model,
+            eurusd=laders.ecb_reeks(map_ / "ecb" / "eurusd.csv", "eurusd"),
+            mag_vragen=not narekenen,
+            minuten=minuten,
+            meld=meld,
+        )
+    except naspelen.DataNietBij as fout:
+        return 2, f"geweigerd: {fout}"  # vóór de eerste vraag: er is niets gevraagd en niets geboekt
+    except naspelen.Onderbroken as reden:
+        return (3 if reden.tijd_om else 1), f"Naspelen van {deelnemer.naam} ({deelnemer.model}):\n  gestopt vóór het eind: {reden}"
+    verslag = naspelen.verslag_van(nagespeeld)
+    if not narekenen:
+        naspelen.paden(uit, naspelen.ARENA, deelnemer.naam)["verslag"].write_bytes(vaste_json(verslag) + b"\n")
+    return (0 if verslag["klopt"] else 4), verslag["samenvatting"]
+
+
 # ------------------------------------------------------------------------ het commando
 
 
@@ -381,18 +517,45 @@ def _echt_model(deelnemer: Deelnemer):
 def _hoofd(argumenten: list[str] | None = None) -> int:
     lezer = argparse.ArgumentParser(
         prog="python -m halal_ebt.gevoel.draai",
-        description="Draai de geheugentest, het oefenen of de blinde proef van de handelaar op gevoel op echte koersen.",
+        description="Draai een arena van de handelaar op gevoel op echte koersen.",
     )
-    lezer.add_argument("arena", choices=("voorbereiding", "geheugentest", "oefenen", "blind"))
+    lezer.add_argument("arena", choices=("voorbereiding", "geheugentest", "oefenen", "generale", "blind", "naspelen"))
     lezer.add_argument("--data", required=True, help="de map met wisdomtree/, kraken/ en ecb/")
     lezer.add_argument("--uit", help="de map voor het kasboek, het antwoordenboek en de uitslag")
     lezer.add_argument("--logboek", default="logboek/logboek.jsonl")
     lezer.add_argument("--deelnemer", action="append", choices=sorted(DEELNEMERS), help="standaard allebei")
     lezer.add_argument("--tegelijk", type=int, default=TEGELIJK, help="vragen van de blinde proef naast elkaar")
     lezer.add_argument(
-        "--minuten", type=float, help="blinde proef: na zoveel minuten begint er geen nieuwe vraag meer (exitcode 3)"
+        "--minuten",
+        type=float,
+        help="blinde proef en naspelen: na zoveel minuten begint er geen nieuwe vraag meer (exitcode 3)",
     )
+    lezer.add_argument("--narekenen", action="store_true", help="naspelen: vraag niets, reken alleen na uit het antwoordenboek")
     keuze = lezer.parse_args(argumenten)
+
+    if keuze.arena == "naspelen":
+        if not keuze.uit:
+            lezer.error("--uit is nodig voor een meting")
+        if not keuze.deelnemer or len(keuze.deelnemer) != 1:
+            lezer.error("het naspelen draait per deelnemer: geef precies één --deelnemer")
+        deelnemer = DEELNEMERS[keuze.deelnemer[0]]
+        try:
+            vast = vastgelegd_naspelen(Logboek(keuze.logboek), deelnemer, keuze.data, narekenen=keuze.narekenen)
+        except Geweigerd as fout:
+            print(f"geweigerd: {fout}", file=sys.stderr)
+            return 2
+        code, tekst = draai_naspelen(
+            deelnemer,
+            keuze.data,
+            keuze.uit,
+            vast,
+            _echt_model,
+            minuten=keuze.minuten,
+            narekenen=keuze.narekenen,
+            meld=lambda regel: print(regel, flush=True),
+        )
+        print(tekst, flush=True)
+        return code
 
     euro, dollar = laad_euro(keuze.data), laad_dollar(keuze.data)
     nu = voorbereiding(keuze.data, euro, dollar)
@@ -402,7 +565,7 @@ def _hoofd(argumenten: list[str] | None = None) -> int:
     if not keuze.uit:
         lezer.error("--uit is nodig voor een meting")
 
-    if keuze.arena in ("geheugentest", "oefenen"):
+    if keuze.arena in ("geheugentest", "oefenen", "generale"):
         deelnemers = [DEELNEMERS[naam] for naam in (keuze.deelnemer or sorted(DEELNEMERS))]
     else:
         deelnemers = [A1]  # aan de blinde proef doet alleen de speler mee
@@ -416,6 +579,18 @@ def _hoofd(argumenten: list[str] | None = None) -> int:
                 keuze.uit,
                 eerste=date(oefenen.JAAR, 1, 1),
                 laatste=date(oefenen.JAAR, 12, 31),
+                deelnemers=deelnemers,
+            )
+            print(verslag["samenvatting"], flush=True)
+            return 0 if verslag["werkt"] else 1
+        if keuze.arena == "generale":
+            vastgelegd_generale(logboek)
+            verslag = generale.repeteer(
+                [markt.zonder_kluis() for markt in markten.markten(keuze.data)],
+                keuze.uit,
+                eerste=date(oefenen.JAAR, 1, 1),
+                laatste=date(oefenen.JAAR, 12, 31),
+                eurusd=laders.ecb_reeks(Path(keuze.data) / "ecb" / "eurusd.csv", "eurusd"),
                 deelnemers=deelnemers,
             )
             print(verslag["samenvatting"], flush=True)

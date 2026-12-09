@@ -127,12 +127,12 @@ def speel_markt(
 # ------------------------------------------------------------------------ narekenen
 
 
-def _gevraagd(stap: dict) -> bool:
+def is_gevraagd(stap: dict) -> bool:
     """Is bij deze stap een vraag echt gesteld (en niet tegengehouden door het plafond)?"""
     return "model" in stap and not stap["model"]["melding"]
 
 
-def _samen(stap: dict) -> Samengevoegd:
+def samengevoegd(stap: dict) -> Samengevoegd:
     """Wat de vaste afspraken van de antwoorden bij deze stap maken, nagerekend uit de teksten."""
     formulieren = []
     for antwoord in stap["model"]["antwoorden"][:HERHALINGEN]:
@@ -191,7 +191,7 @@ def controleer_dossiers(spel: Spel) -> list[str]:
         )
         if stap["model"]["vraag"]["dossier"] != verwacht:
             problemen.append(f"{vandaag}: het dossier is niet wat uit de koersen tot en met die dag volgt")
-        besluiten.insert(0, (vandaag, _samen(stap).positie))
+        besluiten.insert(0, (vandaag, samengevoegd(stap).positie))
         del besluiten[LAATSTE_BESLUITEN:]
     return problemen
 
@@ -203,7 +203,7 @@ def controleer_besluiten(spel: Spel) -> list[str]:
     for stap, koers, stand in zip(spel.uitkomst.stappen, spel.koersen, spel.uitkomst.verloop):
         if "model" not in stap:
             continue
-        dag, besluit, samen = dag_van(koers).isoformat(), stap["besluit"], _samen(stap)
+        dag, besluit, samen = dag_van(koers).isoformat(), stap["besluit"], samengevoegd(stap)
         if samen.positie is None:
             if besluit["doel"] is not None:
                 problemen.append(f"{dag}: een voorstel zonder groep van {MIN_EENS} antwoorden die het eens zijn")
@@ -261,7 +261,7 @@ def controleer_uitvoering(spel: Spel) -> list[str]:
     return problemen
 
 
-def _posten(pad: Path, post: str) -> list[dict]:
+def posten_van(pad: Path, post: str) -> list[dict]:
     if not pad.exists():
         return []
     regels = [json.loads(regel) for regel in pad.read_text(encoding="utf-8").splitlines() if regel.strip()]
@@ -271,8 +271,8 @@ def _posten(pad: Path, post: str) -> list[dict]:
 def controleer_kasboek(pad: str | Path, post: str, spellen: Sequence[Spel], plafond: float) -> tuple[list[str], dict]:
     """Het kasboek telt elke aanroep één keer, in de nagespeelde maand, en blijft onder het maandplafond."""
     pad = Path(pad)
-    posten = _posten(pad, post)
-    gevraagd = [stap for spel in spellen for stap in spel.uitkomst.stappen if _gevraagd(stap)]
+    posten = posten_van(pad, post)
+    gevraagd = [stap for spel in spellen for stap in spel.uitkomst.stappen if is_gevraagd(stap)]
     aantal = sum(len(stap["model"]["antwoorden"]) for stap in gevraagd)
     bedrag = sum(stap["model"]["dollar"] for stap in gevraagd)
     per_maand: dict[str, float] = {}
@@ -305,7 +305,7 @@ def controleer_kasboek(pad: str | Path, post: str, spellen: Sequence[Spel], plaf
     return sorted(set(problemen)), cijfers
 
 
-def _kern(spel: Spel) -> list[tuple]:
+def kern(spel: Spel) -> list[tuple]:
     """Wat twee runs gelijk moeten hebben: per stap het moment, de ketting van het zicht, het besluit en het oordeel."""
     return [(stap["nu"], stap["dossier"], stap["besluit"], stap["oordeel"]) for stap in spel.uitkomst.stappen]
 
@@ -315,9 +315,9 @@ def controleer_herhaling(eerst: Spel, opnieuw: Spel) -> list[str]:
     problemen = []
     if opnieuw.gesteld:
         problemen.append(f"{opnieuw.gesteld} vragen zijn bij de tweede keer opnieuw aan het model gesteld")
-    if opnieuw.uit_het_boek != sum(_gevraagd(stap) for stap in eerst.uitkomst.stappen):
+    if opnieuw.uit_het_boek != sum(is_gevraagd(stap) for stap in eerst.uitkomst.stappen):
         problemen.append("niet elke vraag van de eerste keer kwam bij de tweede keer uit het boek")
-    if _kern(eerst) != _kern(opnieuw):
+    if kern(eerst) != kern(opnieuw):
         problemen.append("de tweede keer gaf andere besluiten dan de eerste")
     if eerst.uitkomst.uitvoeringen != opnieuw.uitkomst.uitvoeringen:
         problemen.append("de tweede keer gaf andere orders dan de eerste")
@@ -326,9 +326,9 @@ def controleer_herhaling(eerst: Spel, opnieuw: Spel) -> list[str]:
 
 def tel(spel: Spel) -> dict:
     """De aantallen van één markt. Geen waarde van de rekening en geen rendement."""
-    gevraagd = [stap for stap in spel.uitkomst.stappen if _gevraagd(stap)]
+    gevraagd = [stap for stap in spel.uitkomst.stappen if is_gevraagd(stap)]
     teksten = [antwoord.get("tekst") for stap in gevraagd for antwoord in stap["model"]["antwoorden"]]
-    samen = [_samen(stap) for stap in gevraagd]
+    samen = [samengevoegd(stap) for stap in gevraagd]
     return {
         "handelsdagen": len(spel.koersen),
         "vragen": len(gevraagd),
@@ -345,7 +345,7 @@ def tel(spel: Spel) -> dict:
 # ------------------------------------------------------------------------- de arena
 
 
-def _oordeel(problemen: Sequence[str]) -> dict:
+def beoordeel(problemen: Sequence[str]) -> dict:
     return {"klopt": not problemen, "aantal_problemen": len(problemen), "problemen": list(problemen[:MAX_GEMELD])}
 
 
@@ -383,27 +383,27 @@ def oefen(
             )
             for markt in markten
         ]
-        na_eerste_keer = len(_posten(uit / KASBOEK, post))
+        na_eerste_keer = len(posten_van(uit / KASBOEK, post))
         opnieuw = [
             speel_markt(markt, deelnemer, teller, post, boekpad, eerste, laatste, antwoord=antwoord, apart_proces=apart_proces)
             for markt in markten
         ]
 
         herhaling = [probleem for eerst, weer in zip(spellen, opnieuw) for probleem in controleer_herhaling(eerst, weer)]
-        if len(_posten(uit / KASBOEK, post)) != na_eerste_keer:
+        if len(posten_van(uit / KASBOEK, post)) != na_eerste_keer:
             herhaling.append("de tweede keer schreef nieuwe posten in het kasboek")
         kasboek, kosten = controleer_kasboek(uit / KASBOEK, post, spellen, deelnemer.maandplafond)
 
         def alle(controle: Callable[[Spel], list[str]]) -> dict:
-            return _oordeel([f"{spel.markt.naam}, {probleem}" for spel in spellen for probleem in controle(spel)])
+            return beoordeel([f"{spel.markt.naam}, {probleem}" for spel in spellen for probleem in controle(spel)])
 
         controles = {
             "elke_handelsdag_een_vraag_met_vijf_antwoorden": alle(controleer_vragen),
             "dossier_is_wat_op_die_dag_bekend_was": alle(controleer_dossiers),
             "besluit_volgt_uit_de_vijf_antwoorden": alle(controleer_besluiten),
             "bewakers_en_uitvoering": alle(controleer_uitvoering),
-            "kasboek_klopt_en_blijft_onder_het_maandplafond": _oordeel(kasboek),
-            "tweede_keer_komt_alles_uit_het_boek": _oordeel(herhaling),
+            "kasboek_klopt_en_blijft_onder_het_maandplafond": beoordeel(kasboek),
+            "tweede_keer_komt_alles_uit_het_boek": beoordeel(herhaling),
         }
         per_deelnemer[deelnemer.naam] = {
             "model": deelnemer.model,
@@ -413,7 +413,7 @@ def oefen(
             "controles": controles,
             "werkt": all(controle["klopt"] for controle in controles.values()),
         }
-        kernen[deelnemer.naam] = [_kern(spel) for spel in spellen]
+        kernen[deelnemer.naam] = [kern(spel) for spel in spellen]
 
     # Het nepmodel antwoordt voor elke deelnemer hetzelfde. Dan horen ook de besluiten gelijk te zijn.
     eerste_naam = deelnemers[0].naam
@@ -425,7 +425,7 @@ def oefen(
         "zaad": ZAAD,
         "apart_proces": apart_proces,
         "deelnemers": per_deelnemer,
-        "gelijke_antwoorden_geven_gelijke_besluiten": _oordeel(ongelijk),
+        "gelijke_antwoorden_geven_gelijke_besluiten": beoordeel(ongelijk),
     }
     verslag["werkt"] = not ongelijk and all(deel["werkt"] for deel in per_deelnemer.values())
     verslag["samenvatting"] = samenvatting(verslag)
@@ -433,11 +433,11 @@ def oefen(
     return verslag
 
 
-def _duizend(aantal: int) -> str:
+def duizend(aantal: int) -> str:
     return f"{aantal:,}".replace(",", ".")
 
 
-def _dollar(bedrag: float) -> str:
+def in_dollar(bedrag: float) -> str:
     return f"{bedrag:.2f}".replace(".", ",")
 
 
@@ -452,14 +452,14 @@ def samenvatting(verslag: dict) -> str:
         for markt, cijfers in deel["markten"].items():
             regels.append(
                 f"    {markt}: {cijfers['handelsdagen']} handelsdagen, {cijfers['vragen']} vragen, "
-                f"{_duizend(cijfers['antwoorden'])} antwoorden waarvan {_duizend(cijfers['geldige_formulieren'])} een geldig "
+                f"{duizend(cijfers['antwoorden'])} antwoorden waarvan {duizend(cijfers['geldige_formulieren'])} een geldig "
                 f"formulier; {cijfers['groep_van_drie']} keer een groep van drie, {cijfers['voorstellen']} voorstellen, "
                 f"{cijfers['orders']} orders"
             )
         regels.append(
-            f"    verzonnen modelkosten: {_dollar(kosten['verzonnen_dollar'])} dollar in {_duizend(kosten['posten'])} posten; "
-            f"de duurste maand {_dollar(kosten['duurste_maand_dollar'])} dollar, het maandplafond is "
-            f"{_dollar(kosten['maandplafond_dollar'])}"
+            f"    verzonnen modelkosten: {in_dollar(kosten['verzonnen_dollar'])} dollar in {duizend(kosten['posten'])} posten; "
+            f"de duurste maand {in_dollar(kosten['duurste_maand_dollar'])} dollar, het maandplafond is "
+            f"{in_dollar(kosten['maandplafond_dollar'])}"
         )
         for controle, oordeel in deel["controles"].items():
             tekst = controle.replace("_", " ")

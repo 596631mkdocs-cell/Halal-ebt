@@ -218,6 +218,25 @@ def test_de_klok_wacht_op_het_besluit():
         wereld.verwerk(Besluit())
 
 
+def test_het_volgende_moment_is_alleen_de_klok():
+    wereld = Wereld(DRIE_DAGEN)
+    assert wereld.nu is None and wereld.volgend_moment == DRIE_DAGEN[0].tijd
+    assert wereld.volgend_moment == DRIE_DAGEN[0].tijd  # kijken zet de klok niet verder
+    for plek, koers in enumerate(DRIE_DAGEN):
+        zicht = wereld.volgende()
+        assert tekst_naar_tijd(zicht["nu"]) == koers.tijd == wereld.nu
+        verwacht = DRIE_DAGEN[plek + 1].tijd if plek + 1 < len(DRIE_DAGEN) else None
+        assert wereld.volgend_moment == verwacht  # ook terwijl de klok op het besluit wacht
+        wereld.verwerk(Besluit())
+        assert wereld.volgend_moment == verwacht
+    assert wereld.volgende() is None and wereld.volgend_moment is None
+
+
+def test_het_volgende_moment_telt_de_voorgeschiedenis_niet_mee():
+    wereld = Wereld(DRIE_DAGEN, begin=DRIE_DAGEN[1].tijd)
+    assert wereld.volgend_moment == DRIE_DAGEN[1].tijd
+
+
 def test_ongeldige_werelden_worden_geweigerd():
     with pytest.raises(ValueError):
         Wereld([])
