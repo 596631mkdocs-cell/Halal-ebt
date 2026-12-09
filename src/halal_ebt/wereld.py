@@ -150,6 +150,21 @@ class Wereld:
     def instrumenten(self) -> list[str]:
         return sorted(self._koersen)
 
+    @property
+    def nu(self) -> datetime | None:
+        """Het moment van de stap die nu loopt, of ``None`` vóór de eerste stap."""
+        return self._nu
+
+    @property
+    def volgend_moment(self) -> datetime | None:
+        """Het moment van de eerstvolgende stap, of ``None`` als de periode is afgelopen.
+
+        Dat is alleen de klok, geen koers. Wie een paar werelden door elkaar laat lopen,
+        kiest hiermee welke aan de beurt is.
+        """
+        plek = self._stap + 1
+        return self._klok[plek] if plek < len(self._klok) else None
+
     def volgende(self) -> dict | None:
         """Zet de klok één stap verder en geef terug wat er nu nieuw te zien is.
 

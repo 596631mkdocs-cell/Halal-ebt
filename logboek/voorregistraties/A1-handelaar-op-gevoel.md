@@ -1,10 +1,11 @@
 # A1: de handelaar op gevoel
 
-**Definitieve tekst van 7 december 2026, voorgelegd aan Mohamed.** Ze ligt pas vast als
-er een regel over in het logboek staat, en die komt er na zijn akkoord op deze tekst. Tot
-dan is er geen model aangeroepen op echte koersen en is er niets getest. Bij het
-vastleggen verandert alleen deze alinea: dan staat hier de datum van het akkoord.
-Aanpassen kan daarna alleen met een nieuwe regel in het logboek, en alleen vóór de
+Vastgelegd op 8 december 2026 (UTC), na akkoord van Mohamed op deze tekst en vóór de
+eerste meting. Tot dat moment was er geen model aangeroepen op echte koersen en was er
+niets getest; alleen de proefmeting op verzonnen koersen had gedraaid. De tekst is die
+van 7 december 2026: bij het vastleggen is alleen deze alinea veranderd. Ze geldt voor
+twee deelnemers, elk met een eigen naam in het logboek: A1, de speler, en A2, de
+meetlat. Aanpassen kan alleen met een nieuwe regel in het logboek, en alleen vóór de
 eerste toets.
 
 Dit is spoor A van het duel uit het conceptdocument: een taalmodel dat op eigen oordeel

@@ -30,7 +30,7 @@ def test_de_proefdossiers_hebben_de_volle_lengte_en_bevatten_geen_echte_markt():
         assert dossier.startswith("Markt: een verzonnen markt, in euro\n")
         assert f"Weekslot van de {WEKEN} weken voor de dagkoersen" in dossier
         assert f"Dagslot van de laatste {DAGEN} handelsdagen" in dossier
-    assert "Wachttijd: na een koop of verkoop kan de volgende pas 2 handelsdagen later." in metaal
+    assert "Wachttijd: na een koop of verkoop kan de volgende pas twee handelsdagen later." in metaal
     assert "Je positie nu: 60 procent." in munt and "geen besluit" in munt
     assert proefdossiers(2) == [metaal, munt]  # elke keer letter voor letter hetzelfde
 

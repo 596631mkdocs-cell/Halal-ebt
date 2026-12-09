@@ -69,7 +69,7 @@ ECB_REEKSEN = {
     "eonia": ("EON/D.EONIA_TO.RATE", "volgende_werkdag"),
 }
 
-_KOP = {"User-Agent": "halal-ebt-laders/0.1"}
+_KOP = {"User-Agent": "koersen-lader/0.1"}  # een algemene naam: niets over het project
 
 
 # ------------------------------------------------------------------- Kraken lezen
@@ -96,16 +96,26 @@ def kraken_archief(pad: str | Path, instrument: str) -> list[Koers]:
 
 def kraken_api(pad: str | Path, instrument: str) -> list[Koers]:
     """Dagkaarsen uit een antwoord van de OHLC-API. De laatste, onafgesloten kaars valt weg."""
-    antwoord = json.loads(Path(pad).read_text())
+    return kraken_kaarsen(json.loads(Path(pad).read_text()), instrument, str(pad))
+
+
+def kraken_kaarsen(antwoord: dict, instrument: str, bron: str = "de API van Kraken") -> list[Koers]:
+    """De afgesloten dagkaarsen uit een antwoord van de OHLC-API, oud naar nieuw."""
     if antwoord.get("error"):
-        raise ValueError(f"{pad}: Kraken gaf een fout: {antwoord['error']}")
+        raise ValueError(f"{bron}: Kraken gaf een fout: {antwoord['error']}")
     resultaat = antwoord["result"]
     rijen = next(waarde for sleutel, waarde in resultaat.items() if sleutel != "last")
     # ``last`` is het begin van de laatste kaars die vastligt. De laatste rij is de lopende
     # kaars en valt altijd weg, ook als ``last`` iets anders zou zeggen.
     laatste_af = int(resultaat["last"])
-    koersen = [_kraken_koers(instrument, int(r[0]), *r[1:5]) for r in rijen[:-1] if int(r[0]) <= laatste_af]
-    return _controleer_volgorde(koersen, str(pad))
+    koersen = []
+    for rij in rijen[:-1]:
+        if int(rij[0]) > laatste_af:
+            continue
+        if int(rij[0]) % 86400:
+            raise ValueError(f"{bron}: kaars begint niet op 00:00 UTC ({rij[0]})")
+        koersen.append(_kraken_koers(instrument, int(rij[0]), *rij[1:5]))
+    return _controleer_volgorde(koersen, bron)
 
 
 def voeg_samen(archief: list[Koers], recent: list[Koers]) -> list[Koers]:

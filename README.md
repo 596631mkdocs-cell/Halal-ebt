@@ -400,10 +400,22 @@ oordeel van de bewakers en de vingerafdruk van alles wat de strategie tot dan to
 
 ## De handelaar op gevoel (spoor A)
 
-Spoor A is een taalmodel dat op eigen oordeel handelt. De bouwstenen staan er, maar er is
-nog niets vastgelegd in het logboek. Een echt model is alleen aangeroepen in de
-proefmeting, op verzonnen koersen. De definitieve tekst staat in
-`logboek/voorregistraties/A1-handelaar-op-gevoel.md` en wacht op akkoord.
+Spoor A is een taalmodel dat op eigen oordeel handelt. De tekst staat in
+`logboek/voorregistraties/A1-handelaar-op-gevoel.md` en ligt sinds 8 december 2026 vast
+in het logboek, voor twee deelnemers: A1 (de speler) en A2 (de meetlat). Tot die dag was
+een echt model alleen aangeroepen in de proefmeting, op verzonnen koersen. De volgorde
+daarna ligt vast: geheugentest, oefenen, blinde proef, naspelen en live op papier.
+
+De geheugentest draaide op 8 december 2026, één keer, na de vastlegging. Beide modellen
+kennen de maanden van 2025 (samenhang 0,92 voor A1 en 0,98 voor A2) en laten na juni 2026
+geen geheugen zien (-0,05 en -0,09, waar 0,50 de grens voor toeval is). De kennisgrens
+staat daarmee voor allebei op juni 2026 en de schone tijd begint op 1 augustus 2026
+(logboek, regel 29 en 30).
+
+Het oefenen draaide dezelfde dag, op het jaar 2022, met een nepmodel dat willekeurig
+antwoordt. Voor beide deelnemers klopten alle controles: 1.230 handelsdagen over de vier
+markten, elk met één vraag en vijf antwoorden (logboek, regel 31 tot en met 34). Dat zegt
+alleen dat de opstelling werkt, en niets over wat de handelaar kan.
 
 - **Het model komt nooit bij de data.** De handelaar is een gewone strategie in het proces
   zonder netwerk. Hij geeft geen besluit terug maar een vraag: de vaste opdracht met het
@@ -422,11 +434,69 @@ proefmeting, op verzonnen koersen. De definitieve tekst staat in
   maandsloten van de vier markten en legt die naast de echte. Waar de samenhang
   wegvalt, ligt de kennisgrens; daaruit volgt de dag waarop naspelen als bewijs begint.
   De uitslag noemt geen koersen.
+- **Oefenen** (`gevoel/oefenen.py`) laat de handelaar een oud jaar naspelen met een
+  nepmodel dat het formulier willekeurig invult. Er wordt geen echt model aangeroepen en
+  het telt niet als bewijs. Het hoofdproces rekent alles na: elk dossier is letter voor
+  letter wat uit de koersen tot en met die dag volgt, elk besluit volgt uit de vijf
+  antwoorden, elke order gaat tegen een latere koers en houdt zich aan de wachttijd, het
+  kasboek klopt, en een tweede keer naspelen vraagt niets opnieuw. Het verslag bevat
+  alleen aantallen en controles, geen rendement.
+- **De vier markten** (`gevoel/markten.py`) krijgen elk een eigen wereld met een potje
+  van 250 euro, met de koersen, kosten, bewaker en uitvoerprijs uit de toets van de regel
+  van spoor B op die markt: H1 voor goud en zilver, C1 voor bitcoin en ether.
 - **De blinde proef** (`gevoel/blind.py`) legt het model stukken grafiek voor zonder
   naam en zonder datum, en van elk stuk een kopie met geschudde dagrendementen. Ze
   meet of de gekozen positie samenhangt met de dag erna, op echte stukken wel en op
   kopieën niet, en of het model de jaren herkent. Welke dagen getrokken worden, volgt
   uit een zaad dat in de voorregistratie staat.
+- **Het naspelen** (`gevoel/naspelen.py`) laat de handelaar de maanden na zijn
+  kennisgrens naspelen, dag voor dag, op zijn vier markten tegelijk. De vier werelden
+  lopen door elkaar in de volgorde van de klok, omdat ze het geld voor het model delen:
+  het maandplafond geldt per nagespeelde maand over de vier markten samen, en raakt het
+  eenmalige plafond van de arena op, dan komt er vanaf die dag op geen enkele markt nog
+  een besluit. Op dezelfde dagen spelen vasthouden, de regel van spoor B en de
+  willekeurige instapper. Het hoofdproces rekent alles na, ook dat dezelfde voorstellen
+  opnieuw dezelfde orders geven. Een run die netjes stopt of afbreekt, begint opnieuw
+  bij de eerste dag en haalt alles wat al gevraagd is uit het antwoordenboek.
+- **Een run die hard afbreekt.** Vóór elke vraag van het naspelen ligt er een merkteken
+  op schijf. Valt de machine uit terwijl een vraag bij het model ligt, dan is onbekend
+  wat het antwoordde en wat het kostte. De volgende run stelt die vraag niet opnieuw: ze
+  telt als vijf keer geen antwoord, en het hoogste bedrag dat ze kan hebben gekost gaat
+  het kasboek in. Zo staat het kasboek nooit lager dan de rekening.
+- **De lat** (`gevoel/lat.py`) is de puntentelling van het duel uit de voorregistratie:
+  zes punten, in euro over de vier potjes samen en na alle kosten, ook die van het model.
+  De koersen van het naspelen vallen in de kluisperiode van de vaste regels. De uitslag
+  noemt daarom alleen verschillen met vasthouden en geen koersverloop.
+- **De generale repetitie** (`gevoel/generale.py`) speelt het oude jaar van het oefenen
+  na met precies de code van het naspelen en met het nepmodel. Per deelnemer vier runs:
+  één die met opzet netjes stopt, één die hard afbreekt midden in een vraag, één die
+  verdergaat en één die alleen narekent uit het antwoordenboek. Het naspelen zelf draait
+  per deelnemer maar één keer; wat er mis kan gaan in de opstelling, moet hier blijken.
+- **Live op papier** (`gevoel/live.py`) is de dagelijkse run: elke handelsdag van een
+  markt één besluit, vastgelegd vóór de uitkomst bekend is. De run is één commando dat
+  een paar keer per dag draait en telkens alles doet wat op dat moment aan de beurt is;
+  vaker draaien verandert niets. Hij vult per markt de reeks aan, speelt het stuk van
+  elke deelnemer opnieuw vanaf zijn eerste live dag en vraagt alleen de dag die nu
+  loopt. Het besluit gaat het besluitenboek in, en meteen daarna legt de run de koers
+  van dat moment vast: daartegen wordt het besluit uitgevoerd. Een dag waarop de run
+  niet op tijd draaide, is een dag zonder besluit; de positie blijft staan.
+- **Het besluitenboek en de getuige.** Elke latere run moet bij een oude dag op precies
+  hetzelfde uitkomen als wat er in het besluitenboek staat, anders stopt hij. Van elke
+  regel gaat de vingerafdruk in een ketting, de getuige. Daar staat geen koers en geen
+  besluit in, en elke regel draagt een willekeurig getal, zodat uit de vingerafdruk
+  niets terug te rekenen is. De getuige gaat na elke run als commit naar GitHub, naar de
+  tak van de sessie die de run draaide: het moment waarop GitHub die commit ontving, staat
+  in het overzicht dat GitHub zelf bijhoudt, en bewijst dat het besluit er lag vóór de
+  uitkomst. Elke commit bevat het hele bestand en heeft de vorige als ouder.
+- **De koersbronnen** (`gevoel/bronnen.py`) lezen alleen: de dagkaarsen en de koers van
+  het moment van Kraken voor de munten, en de koers van de oefenrekening van
+  Trading 212 voor de metalen. Er gaat nooit een order uit en er staat geen sleutel in
+  de code. In een melding staat nooit een koers.
+- **Meten.** `meet` vraagt niets en legt niets vast: het speelt het stuk live opnieuw
+  uit de boeken, rekent alles na en laat op een aangemelde meetdag de lat zien over
+  het naspelen en live samen. De koersen van nu vallen in de kluisperiode van de vaste
+  regels; wat de run en het meten afdrukken, bestaat daarom uit aantallen, meldingen
+  en verschillen.
 
 De echte aansluiting (`gevoel/claude.py`) gebruikt de officiële SDK van Anthropic en leest
 de sleutel uit de omgevingsvariabele `DUEL_CLAUDE_KEY`. Een sleutel hoort nooit in deze
@@ -437,13 +507,51 @@ python -m pip install -e ".[model]"
 python -m halal_ebt.gevoel.proef --uit MAP   # de proefmeting op verzonnen koersen; kost echt geld
 python -m halal_ebt.gevoel.draai voorbereiding --data MAP           # vingerafdrukken en maandbeweging; geen model
 python -m halal_ebt.gevoel.draai geheugentest --data MAP --uit MAP  # kost echt geld
-python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP         # kost echt geld
+python -m halal_ebt.gevoel.draai oefenen --data MAP --uit LEGE_MAP  # nepmodel; kost niets
+python -m halal_ebt.gevoel.draai generale --data MAP --uit LEGE_MAP # nepmodel; kost niets
+python -m halal_ebt.gevoel.draai blind --data MAP --uit MAP --minuten 100   # kost echt geld
+python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 --minuten 100  # kost echt geld; één keer
+python -m halal_ebt.gevoel.draai naspelen --data MAP --uit MAP --deelnemer A1 --narekenen    # vraagt niets
+python -m halal_ebt.gevoel.bronnen                                   # zijn de koersbronnen te bereiken? drukt geen koers af
+python -m halal_ebt.gevoel.draai live --data MAP --staat MAP --naspelen MAP   # de dagelijkse run; kost echt geld
+python -m halal_ebt.gevoel.draai meet --data MAP --staat MAP --naspelen MAP --deelnemer A1 --tot JJJJ-MM-DD --ecb PAD
+VOET="..." LIVE_GETUIGE_TAK="..." bash scripts/live.sh               # zoals de geplande taak de dagelijkse run start
 ```
 
-De geheugentest en de blinde proef weigeren zolang de deelnemer niet in het logboek staat, of
-zolang de data een andere is dan daar is vastgelegd. De deelnemers met hun model, denkniveau
+De geheugentest, het oefenen en de blinde proef weigeren zolang de deelnemer niet in het
+logboek staat, of zolang de data een andere is dan daar is vastgelegd. Het oefenen weigert
+ook zolang het jaar en het zaad van het nepmodel niet in het logboek staan. De blinde proef is een lange run. Met
+`--minuten` begint er na die tijd geen nieuwe vraag meer en eindigt het commando met
+exitcode 3; hetzelfde commando opnieuw draaien gaat verder waar de proef was, zonder een
+vraag twee keer te stellen. Zo wordt een run nooit van buiten afgebroken terwijl er een
+betaalde vraag onderweg is. De deelnemers met hun model, denkniveau
 en plafonds staan in `gevoel/deelnemers.py`; een test houdt ze gelijk aan de voorregistratie.
 Elke arena die één keer draait heeft een eigen plafond in echt geld.
+
+Het naspelen is een kluistoets en draait per deelnemer één keer. Het commando weigert
+zolang er iets ontbreekt in het logboek: de uitslag van de geheugentest (daar begint de
+schone tijd), de generale repetitie en haar uitslag, de inrichting van het naspelen (de
+keuzes die de voorregistratie openlaat, per markt de eerste en de laatste dag en de
+vingerafdruk van de data) en de aanmelding als kluistoets. Het schrijft zelf niets in het
+logboek. Ook hier stopt `--minuten` netjes vóór een nieuwe vraag, met exitcode 3. De
+exitcodes: 0 klaar, 1 gestopt vóór het eind, 2 geweigerd, 3 de tijdslimiet, 4 klaar maar
+een controle klopt niet.
+
+Live draait per deelnemer pas als in het logboek staan: de inrichting van live (de keuzes
+die de voorregistratie openlaat en de vingerafdruk van de data), de uitkomst van zijn
+naspelen (tenzij hij geen schone tijd heeft), en de aanmelding van live op de eerste live
+dag, met de drie meetmomenten die daaruit volgen. Een deelnemer die nog niet mag, wordt
+overgeslagen en genoemd; wat bij de ene deelnemer misgaat, houdt de andere niet tegen.
+`scripts/live.sh` draait de run, probeert het na 10, 20 en 30 minuten opnieuw zolang er
+iets open staat, en stuurt de getuige naar de tak die de sessie meegeeft in
+`LIVE_GETUIGE_TAK` (de tak waarop zij zelf mag schrijven). De exitcodes van live: 0
+klaar, 1 er staat nog iets open, 2 geweigerd (ook als iemand wordt overgeslagen die al
+live was), 4 de bestanden horen niet bij elkaar, 5 een fout in de opzet, 6 er draait al
+een run, 8 klaar maar er is een dag verloren gegaan, en van het script 7 als de getuige
+niet op GitHub staat. Een verloren dag is niet goed te maken, maar hij valt zo meteen op:
+de eerste run erna meldt een dag zonder besluit, en de eerste run na de sluiting van de
+beurs meldt een beursdag waarop geen koers is opgevraagd. `meet` met `--zonder-lat` is een controle van de opstelling zonder uitslag,
+op elke dag; de lat rekent alleen op een aangemelde meetdag.
 
 ## Wat deze opstelling niet kan
 
@@ -478,8 +586,8 @@ Elke arena die één keer draait heeft een eigen plafond in echt geld.
 
 - Een groepstoets voor paren. H2 zakte al in de ontwikkeltoets en had haar niet nodig;
   een volgende regel op een paar wel.
-- De vastlegging van de handelaar op gevoel (wacht op akkoord), het naspelen met de
-  puntentelling van het duel, en de dagelijkse run voor live.
+- De dagelijkse run voor live op papier, met het papieren kasboek. Het naspelen is
+  gebouwd en getest op verzonnen koersen, maar heeft nog niet gedraaid.
 - Grenzen op dagverlies en terugval.
 
 ## Indeling
@@ -488,7 +596,7 @@ Elke arena die één keer draait heeft een eigen plafond in echt geld.
 src/halal_ebt/
   kern.py          koers, waarneming, besluit en vaste JSON
   wereld.py        bewaart alle data, toont per stap wat toen bekend was, voert uit met kosten
-  tijdmachine.py   speelt een periode af en legt elk besluit vast
+  tijdmachine.py   speelt een periode af en legt elk besluit vast, in één keer of stap voor stap
   werker.py        het proces van de strategie, met de struikeldraad
   bewakers.py      de sharia-bewaker en de risicobewaker
   kosten.py        het kostenmodel, ook voor de toets met dubbele kosten
@@ -504,7 +612,8 @@ src/halal_ebt/
   zelftest.py      de test van de test
   regels/          H1, H2, C1 en de twee tegenstanders
   gevoel/          de handelaar op gevoel: opdracht en dossier, formulier, modelkamer, kostenteller,
-                   proefmeting, geheugentest en blinde proef
+                   proefmeting, de vier markten, geheugentest, oefenen, blinde proef, naspelen,
+                   de lat van het duel en de generale repetitie
 logboek/           het logboek en de voorregistraties
 onderzoek/         de ijking van de groepstoets op kunstmatige markten
 tests/             de tests
