@@ -166,6 +166,48 @@ wat er verdubbelt bij dubbele kosten. Hoe die zijn ingevuld, staat in `UITWERKIN
 `eisen.py` en als notitie in het logboek, van vóór de eerste test. Een test bewaakt dat de
 code en die notitie gelijk blijven.
 
+## Twee latten: rendement of rust
+
+Een plan kiest vóór de eerste test wat als beter telt (`lat` in het `Toetsplan`).
+
+- **`rendement`**: meer overhouden dan vasthouden. Dit is de lat van H1, H2 en C1. Hun
+  uitkomsten blijven wat ze zijn.
+- **`rust`**: ongeveer het rendement van vasthouden, met duidelijk kleinere dalen. Mohamed
+  koos deze lat op 10 december 2026 voor nieuwe regels: het geld moet op elk moment
+  opneembaar zijn, en wie op een willekeurig moment moet verkopen, heeft het meeste last
+  van een diep dal.
+
+Een run is op de lat `rust` rustig als twee dingen allebei waar zijn:
+
+- **Behoud.** De regel houdt na kosten minstens 75 procent van het rendement van
+  vasthouden over. Maakte vasthouden verlies, dan mag de regel niet meer verliezen.
+- **Terugval.** De diepste val van de regel vanaf een eerdere top is hooguit twee derde
+  van die van vasthouden.
+
+| Eis | Op `rendement` | Op `rust` |
+| --- | --- | --- |
+| 1 | Minstens 100 trades, of de groepstoets | Hetzelfde |
+| 2 | In de meeste vensters een voorsprong | In de meeste vensters rustig |
+| 3 | Bij dubbele kosten een voorsprong | Bij dubbele kosten rustig |
+| 4 | De buurvarianten hebben een voorsprong | De buurvarianten zijn rustig |
+| 5 | Verschil met vasthouden groter dan toeval | Verschil met hetzelfde belegde deel zonder keuze van moment groter dan toeval |
+| 6 | In de kluis blijft de helft van de voorsprong over | In de kluis rustig |
+
+**Waarom eis 5 verandert.** Een kleiner dal krijgt elke regel cadeau die een deel van de
+tijd contant staat, ook een regel die niets weet. Eis 5 vergelijkt de regel daarom met
+iemand die gemiddeld even veel belegd is maar het moment niet kiest. Dat is de score van
+de groepstoets hieronder, hier op het eigen instrument.
+
+De volledige tekst staat in `RUSTLAT` in `eisen.py`. Een plan op deze lat legt haar vóór
+de eerste test vast, anders begint de toets niet:
+
+```python
+logboek.leg_vast(plan.hypothese, "lat", latkeuze(plan))
+```
+
+Wat er nog niet is: de getallen 75 procent en twee derde zijn gekozen zonder ijking op
+kunstmatige markten, en de lat past nog niet op een paar.
+
 ## Een regel op twee instrumenten: het paar
 
 H2 wisselt tussen goud en zilver. Zo'n regel speelt op een paar, en dat staat in het plan
@@ -589,6 +631,7 @@ op elke dag; de lat rekent alleen op een aangemelde meetdag.
 - De dagelijkse run voor live op papier, met het papieren kasboek. Het naspelen is
   gebouwd en getest op verzonnen koersen, maar heeft nog niet gedraaid.
 - Grenzen op dagverlies en terugval.
+- Een ijking van de lat `rust` op kunstmatige markten, en die lat voor een paar.
 
 ## Indeling
 
@@ -600,7 +643,8 @@ src/halal_ebt/
   werker.py        het proces van de strategie, met de struikeldraad
   bewakers.py      de sharia-bewaker en de risicobewaker
   kosten.py        het kostenmodel, ook voor de toets met dubbele kosten
-  eisen.py         de zes eisen als één toets: de ontwikkelperiode, de groepstoets en de kluis
+  eisen.py         de zes eisen als één toets, op de lat rendement of rust:
+                   de ontwikkelperiode, de groepstoets en de kluis
   husseltest.py    bewijst dat er niets vooruitkijkt
   proeflekken.py   expres ingebouwde lekken en ontsnappingspogingen
   kunstdata.py     kunstmatige koersen, met en zonder patroon
