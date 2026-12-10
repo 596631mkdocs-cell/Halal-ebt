@@ -188,3 +188,17 @@ class OnthoudtTussenRuns(Meeloper):
     def beslis(self, zicht: dict) -> Besluit:
         besluit = super().beslis(zicht)
         return Besluit() if self._lek else besluit
+
+
+class Vijfde:
+    """Zet bij de eerste stap een vijfde in de markt en doet daarna niets meer. Weet niets, maar valt minder diep."""
+
+    def __init__(self, instrument: str, weken: int = 1):
+        self.instrument = instrument
+        self._gedaan = False
+
+    def beslis(self, zicht: dict) -> Besluit:
+        if self._gedaan:
+            return Besluit()
+        self._gedaan = True
+        return Besluit(doel={self.instrument: 0.2})

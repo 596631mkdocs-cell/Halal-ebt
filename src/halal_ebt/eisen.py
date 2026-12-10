@@ -22,6 +22,11 @@ nog eens vraagt, krijgt de uitkomst uit het logboek terug en geen nieuwe run.
 De voorregistraties laten een paar dingen open, zoals wat "per jaar" precies betekent.
 Hoe die hier zijn ingevuld, staat in ``UITWERKING`` en als notitie in het logboek, van
 vóór de eerste test. Wat op de groep als werken telt, staat in ``GROEPSMAAT``.
+
+Een plan kiest zijn lat. ``"rendement"`` is de lat van H1, H2 en C1: meer overhouden dan
+vasthouden. ``"rust"`` is de lat voor geld dat op elk moment opneembaar moet zijn:
+ongeveer het rendement van vasthouden, met duidelijk kleinere dalen. Wat dat precies
+betekent, staat in ``RUSTLAT`` en gaat met ``latkeuze`` het logboek in vóór de eerste test.
 """
 
 from __future__ import annotations
@@ -40,7 +45,7 @@ from .kern import UTC, Koers, Waarneming, leden, tijd_naar_tekst, vaste_json, vi
 from .kluis import buiten_de_kluis, open_de_kluis
 from .kosten import CRYPTO_LIMIETORDERS_VOORLOPIG, GEEN_KOSTEN, H1_ETC_MET_WISSELKOSTEN, Kostenmodel
 from .logboek import KluisAlOpen, Logboek
-from .maatstaven import Verschil, totaalrendement, verschil
+from .maatstaven import Verschil, grootste_terugval, totaalrendement, verschil
 from .tijdmachine import Uitkomst, speel
 from .wereld import Stand, Wereld
 from .werker import laad_strategie
@@ -145,6 +150,37 @@ GROEPSMAAT = (
     "zijn.",
 )
 
+ONDERWERP_LAT = "lat"
+LAT_RENDEMENT = "rendement"  # meer overhouden dan vasthouden: de lat van H1, H2 en C1
+LAT_RUST = "rust"  # ongeveer het rendement van vasthouden, met duidelijk kleinere dalen
+RUST_BEHOUD = 0.75  # zoveel van het rendement van vasthouden moet minstens overblijven
+RUST_TERUGVAL = 2.0 / 3.0  # zo groot mag de diepste val hooguit zijn, als deel van die van vasthouden
+
+RUSTLAT = (
+    "De lat 'rust' is voor geld dat op elk moment opneembaar moet zijn. Wie op een willekeurig moment moet "
+    "verkopen, heeft het meeste last van een diep dal. De regel hoeft daarom niet meer over te houden dan "
+    "vasthouden. Hij moet ongeveer hetzelfde overhouden, met duidelijk kleinere dalen.",
+    "Een run is rustig als twee dingen allebei waar zijn. Behoud: het totale rendement van de regel na kosten is "
+    "minstens 75 procent van dat van vasthouden over dezelfde run; maakte vasthouden verlies, dan mag de regel "
+    "niet meer verliezen dan vasthouden. Terugval: de diepste val van de regel vanaf een eerdere top is hooguit "
+    "twee derde van die van vasthouden over dezelfde run, gemeten op elke stand van de run. Had vasthouden geen "
+    "val, dan is de run niet rustig.",
+    "Eis 2: een venster is gewonnen als de run van de regel in dat venster rustig is. Eis 3: de run over de hele "
+    "ontwikkelperiode bij dubbele kosten is rustig. Eis 4: de run van elke buurvariant over de hele "
+    "ontwikkelperiode is rustig. Eis 6: de run van de hoofdvariant over de kluisperiode is rustig.",
+    "Eis 5. Kleinere dalen krijgt elke regel cadeau die een deel van de tijd contant staat, ook een regel die "
+    "niets weet (Aronson 2007 over positievoorkeur). De toets op toeval vergelijkt de regel daarom niet met "
+    "vasthouden maar met hetzelfde belegde deel zonder keuze van moment: per kalenderdag in UTC het rendement van "
+    "de regel bij gewone kosten, min het rendement van het instrument over die dag (slot op slot; zonder nieuwe "
+    "koers nul) maal het deel van het vermogen dat de regel gemiddeld belegd had aan het eind van de dag ervoor. "
+    "Het gemiddelde van dat verschil over de hele ontwikkelperiode, gedeeld door de standaardfout, moet boven de "
+    "drempel van het plan liggen. Dat is de maat van de groepstoets, hier op het eigen instrument.",
+    "Eis 1 blijft zoals hij was. Deze lat past nog niet op een paar: de maat van eis 5 vraagt één instrument.",
+    "De getallen (75 procent en twee derde) zijn op 10 december 2026 gekozen, zonder dat er een regel op had "
+    "gedraaid, en zijn nog niet op kunstmatige markten geijkt. Een plan kiest zijn lat vóór de eerste test en "
+    "kan daarna niet wisselen. De uitkomsten van H1, H2 en C1 blijven wat ze zijn: gezakt op de lat 'rendement'.",
+)
+
 _SPELING = 1e-12  # een voorsprong kleiner dan dit is afrondingsruis en telt als gelijk
 _MARGE = timedelta(days=14)
 _TIK = timedelta(microseconds=1)
@@ -178,8 +214,13 @@ class Toetsplan:
     kosten: Kostenmodel | None = None  # als de voorregistratie de kosten vastlegt
     vooraf: tuple[str, ...] = ()  # keuzes die vóór de eerste test in het logboek moeten staan
     losse_vensters: int = 0  # eis 2: zoveel van de gewonnen vensters mogen elkaar niet overlappen
+    lat: str = LAT_RENDEMENT  # wat als beter telt: meer rendement, of evenveel met kleinere dalen (RUSTLAT)
 
     def __post_init__(self):
+        if self.lat not in (LAT_RENDEMENT, LAT_RUST):
+            raise ValueError(f"de lat is '{LAT_RENDEMENT}' of '{LAT_RUST}'")
+        if self.lat == LAT_RUST and any(len(leden(instrument)) > 1 for instrument in self.instrumenten):
+            raise ValueError("de lat 'rust' past nog niet op een paar: de maat van eis 5 vraagt één instrument")
         if self.hoofdvariant in self.plateau or len(set(self.plateau)) != len(self.plateau):
             raise ValueError("elke variant komt één keer voor")
         if not self.instrumenten or len(set(self.instrumenten)) != len(self.instrumenten):
@@ -279,6 +320,26 @@ C1 = Toetsplan(
 )
 
 
+def latkeuze(plan: Toetsplan) -> dict:
+    """De keuze voor de lat 'rust': de twee getallen en de maat, woord voor woord.
+
+    Leg haar vast vóór de eerste test, met
+    ``logboek.leg_vast(plan.hypothese, "lat", latkeuze(plan))``. Zo staat vast wat er als
+    rustig telde voordat er iets gedraaid had.
+    """
+    if plan.lat != LAT_RUST:
+        raise ToetsGeweigerd(f"{plan.hypothese} heeft de lat '{plan.lat}': daar valt niets voor vast te leggen")
+    return {"lat": LAT_RUST, "behoud": RUST_BEHOUD, "terugval": RUST_TERUGVAL, "maat": list(RUSTLAT)}
+
+
+def _rustig(rendement: float, vasthouden: float, terugval: float, terugval_vasthouden: float) -> bool:
+    """Is een run rustig in de zin van ``RUSTLAT``: het rendement behouden en de diepste val duidelijk kleiner?"""
+    nodig = RUST_BEHOUD * vasthouden if vasthouden > 0 else vasthouden
+    behoud = rendement >= nodig - _SPELING
+    kleiner = terugval_vasthouden > _SPELING and terugval <= RUST_TERUGVAL * terugval_vasthouden + _SPELING
+    return behoud and kleiner
+
+
 @dataclass(frozen=True)
 class Speelveld:
     """De data en de omstandigheden van een toets. Voor de regel en voor vasthouden gelijk."""
@@ -339,6 +400,14 @@ def _opsomming(delen) -> str:
 
 def _procent(deel: float) -> str:
     return f"{deel * 100:+.2f}".replace(".", ",") + "%"
+
+
+def _rusttekst(cijfers: dict) -> str:
+    """Eén run op de lat 'rust' in woorden: het rendement en de diepste val, naast die van vasthouden."""
+    return (
+        f"rendement {_procent(cijfers['rendement'])} tegen {_procent(cijfers['vasthouden'])}, diepste val "
+        f"{_procent(-cijfers['terugval'])} tegen {_procent(-cijfers['terugval_vasthouden'])}"
+    )
 
 
 def _komma(getal, cijfers: int = 2) -> str:
@@ -607,6 +676,16 @@ class _Meting:
             "dossier": self.regel.stappen[-1]["dossier"],
         }
 
+    def rust(self) -> dict:
+        """De cijfers van de lat 'rust': de diepste val van allebei, en of de run rustig is."""
+        terugval, van_vasthouden = grootste_terugval(self.regel.verloop), grootste_terugval(self.vast.verloop)
+        rendement, vasthouden = totaalrendement(self.regel.verloop), totaalrendement(self.vast.verloop)
+        return {
+            "terugval": terugval,
+            "terugval_vasthouden": van_vasthouden,
+            "rustig": _rustig(rendement, vasthouden, terugval, van_vasthouden),
+        }
+
 
 class _Opstelling:
     """Alles wat nodig is om één instrument van één plan te laten spelen.
@@ -815,6 +894,11 @@ def _controleer_vooraf(plan: Toetsplan, veld: Speelveld, logboek: Logboek) -> li
         )
     if plan.kosten is not None and veld.kosten != plan.kosten:
         raise ToetsGeweigerd(f"de voorregistratie van {plan.hypothese} legt de kosten vast op: {plan.kosten.naam}")
+    if plan.lat == LAT_RUST and logboek.vastgelegd(plan.hypothese).get(ONDERWERP_LAT) != latkeuze(plan):
+        raise ToetsGeweigerd(
+            f"{plan.hypothese} heeft de lat '{LAT_RUST}': leg vóór de eerste test latkeuze(plan) vast onder "
+            f"'{ONDERWERP_LAT}'. Wat er nu staat, ontbreekt of is niet de maat van deze code (RUSTLAT)"
+        )
     return regels
 
 
@@ -863,6 +947,12 @@ def ontwikkeltoets(
                     f"de data of de omstandigheden van {instrument} zijn veranderd sinds poging {poging['nr']}; "
                     "die uitkomst blijft staan"
                 )
+            if uitkomst.get("lat", LAT_RENDEMENT) != plan.lat:
+                raise ToetsGeweigerd(
+                    f"poging {poging['nr']} van {instrument} is beoordeeld op de lat "
+                    f"'{uitkomst.get('lat', LAT_RENDEMENT)}'; die uitkomst blijft staan. Een andere lat is een "
+                    "nieuwe hypothese"
+                )
             return uitkomst, poging["nr"]
         if poging is not None and not herhaling:
             raise ToetsGeweigerd(
@@ -880,6 +970,8 @@ def ontwikkeltoets(
     def naam(nummer: int, deel: str) -> str:
         return f"{plan.hypothese}-poging{nummer}-{instrument}-{deel}"
 
+    op_rust = plan.lat == LAT_RUST
+
     # De hoofdvariant: eis 1, 2, 3 en 5.
     hoofd, nummer = meld_aan(plan.hoofdvariant)
     if hoofd is None:
@@ -889,24 +981,32 @@ def ontwikkeltoets(
         per_venster = []
         for (eerste, laatste), (van, tot) in vensters:
             deel = f"venster-{eerste}-{laatste}"
-            cijfers = opstelling.meet(waarde, veld.kosten, van, tot, naam(nummer, deel)).cijfers()
+            meting = opstelling.meet(waarde, veld.kosten, van, tot, naam(nummer, deel))
+            cijfers = meting.cijfers()
+            rust = meting.rust() if op_rust else {}
             per_venster.append(
                 {
                     "jaren": [eerste, laatste],
                     "voorsprong": cijfers["voorsprong"],
-                    "gewonnen": cijfers["voorsprong"] > _SPELING,
+                    **({sleutel: rust[sleutel] for sleutel in ("terugval", "terugval_vasthouden")} if op_rust else {}),
+                    "gewonnen": rust["rustig"] if op_rust else cijfers["voorsprong"] > _SPELING,
                     "dossier": cijfers["dossier"],
                 }
             )
-        per_dag = verschil(_dagrendementen(heel.regel.verloop), _dagrendementen(heel.vast.verloop))
+        if op_rust:
+            # Niet tegen vasthouden maar tegen hetzelfde belegde deel zonder keuze van moment (RUSTLAT).
+            per_dag, belegd_per_dag = _tijdkeuze(heel.regel.verloop, opstelling.koersen)
+        else:
+            per_dag = verschil(_dagrendementen(heel.regel.verloop), _dagrendementen(heel.vast.verloop))
         drempel = _drempel(plan, logboek.regels())
         cijfers, cijfers_dubbel = heel.cijfers(), dubbel.cijfers()
+        rust, rust_dubbel = (heel.rust(), dubbel.rust()) if op_rust else ({}, {})
         gewonnen = sum(1 for venster in per_venster if venster["gewonnen"])
         los = _losse_vensters([venster["jaren"] for venster in per_venster if venster["gewonnen"]])
         eisen = {
             "1": None if plan.min_trades is None else cijfers["orders"] >= plan.min_trades,
             "2": gewonnen >= plan.vensters_nodig and los >= plan.losse_vensters,
-            "3": cijfers_dubbel["voorsprong"] > _SPELING,
+            "3": rust_dubbel["rustig"] if op_rust else cijfers_dubbel["voorsprong"] > _SPELING,
             "5": per_dag.t > drempel,
         }
         hoofd = {
@@ -916,8 +1016,12 @@ def ontwikkeltoets(
             "omstandigheden": omstandigheden,
             "apart_proces": apart_proces,
             **cijfers,
+            **({"lat": LAT_RUST, **rust, "belegd_per_dag": belegd_per_dag} if op_rust else {}),
             "dubbele_kosten": {
-                sleutel: cijfers_dubbel[sleutel] for sleutel in ("rendement", "vasthouden", "voorsprong", "dossier")
+                **{
+                    sleutel: cijfers_dubbel[sleutel] for sleutel in ("rendement", "vasthouden", "voorsprong", "dossier")
+                },
+                **rust_dubbel,
             },
             "vensters": per_venster,
             "vensters_gewonnen": gewonnen,
@@ -937,8 +1041,9 @@ def ontwikkeltoets(
         for waarde in plan.plateau:
             uitkomst, nummer = meld_aan(waarde)
             if uitkomst is None:
-                cijfers = opstelling.meet(waarde, veld.kosten, begin, eind, naam(nummer, "heel")).cijfers()
-                gehaald = cijfers["voorsprong"] > _SPELING
+                meting = opstelling.meet(waarde, veld.kosten, begin, eind, naam(nummer, "heel"))
+                cijfers, rust = meting.cijfers(), (meting.rust() if op_rust else {})
+                gehaald = rust["rustig"] if op_rust else cijfers["voorsprong"] > _SPELING
                 uitkomst = {
                     "toets": "plateau",
                     "instrument": instrument,
@@ -946,6 +1051,7 @@ def ontwikkeltoets(
                     "omstandigheden": omstandigheden,
                     "apart_proces": apart_proces,
                     **cijfers,
+                    **({"lat": LAT_RUST, **rust} if op_rust else {}),
                     "eisen": {"4": gehaald},
                     "door": gehaald,
                 }
@@ -963,6 +1069,7 @@ def uitslag_ontwikkeling(plan: Toetsplan, instrument: str, logboek: Logboek) -> 
     titel = f"{plan.hypothese}, {instrument}: ontwikkelperiode {plan.ontwikkeling[0]} tot en met {plan.ontwikkeling[1]}"
     if hoofd is None:
         return Uitslag(titel, stand)
+    op_rust = hoofd.get("lat") == LAT_RUST
 
     if hoofd["eisen"]["1"] is not None:
         eis1 = Eis(1, hoofd["eisen"]["1"], f"{hoofd['orders']} trades, nodig: minstens {plan.min_trades}")
@@ -976,16 +1083,21 @@ def uitslag_ontwikkeling(plan: Toetsplan, instrument: str, logboek: Logboek) -> 
     if not hoofd["door"]:
         eis4 = Eis(4, None, "niet meer getoetst: wie één eis mist, stopt")
     else:
-        delen = [f"{waarde} {plan.knop} {_procent(uitkomst['voorsprong'])}" for waarde, uitkomst in plateau.items()]
+        if op_rust:
+            delen = [f"{waarde} {plan.knop} {_rusttekst(uitkomst)}" for waarde, uitkomst in plateau.items()]
+        else:
+            delen = [f"{waarde} {plan.knop} {_procent(uitkomst['voorsprong'])}" for waarde, uitkomst in plateau.items()]
         if any(not uitkomst["door"] for uitkomst in plateau.values()):
             gehaald = False
         else:
             gehaald = True if len(plateau) == len(plan.plateau) else None
-        eis4 = Eis(4, gehaald, ("voorsprong met " + _opsomming(delen)) if delen else "nog niet gedraaid")
+        kop = "" if op_rust else "voorsprong met "
+        eis4 = Eis(4, gehaald, (kop + _opsomming(delen)) if delen else "nog niet gedraaid")
 
     maatstaf = leden(instrument)[0]
     vensters = (
-        f"{hoofd['vensters_gewonnen']} van de {len(hoofd['vensters'])} vensters beter dan "
+        f"{hoofd['vensters_gewonnen']} van de {len(hoofd['vensters'])} vensters "
+        f"{'rustiger dan' if op_rust else 'beter dan'} "
         f"{'vasthouden' if maatstaf == instrument else maatstaf + ' vasthouden'}, nodig: {plan.vensters_nodig}"
     )
     if "vensters_los" in hoofd:
@@ -995,9 +1107,20 @@ def uitslag_ontwikkeling(plan: Toetsplan, instrument: str, logboek: Logboek) -> 
     eisen = (
         eis1,
         Eis(2, hoofd["eisen"]["2"], vensters),
-        Eis(3, hoofd["eisen"]["3"], f"voorsprong bij dubbele kosten {_procent(hoofd['dubbele_kosten']['voorsprong'])}"),
+        Eis(
+            3,
+            hoofd["eisen"]["3"],
+            f"bij dubbele kosten {_rusttekst(hoofd['dubbele_kosten'])}"
+            if op_rust
+            else f"voorsprong bij dubbele kosten {_procent(hoofd['dubbele_kosten']['voorsprong'])}",
+        ),
         eis4,
-        Eis(5, hoofd["eisen"]["5"], f"t = {_komma(hoofd['t'])}, nodig: boven {_komma(hoofd['drempel'])}"),
+        Eis(
+            5,
+            hoofd["eisen"]["5"],
+            f"t = {_komma(hoofd['t'])}{' tegen hetzelfde belegde deel zonder keuze van moment' if op_rust else ''}, "
+            f"nodig: boven {_komma(hoofd['drempel'])}",
+        ),
     )
     opmerkingen = []
     if not hoofd["apart_proces"] or any(not uitkomst["apart_proces"] for uitkomst in plateau.values()):
@@ -1342,6 +1465,11 @@ def kluistoets(
         koersen = [koers for koers in veld.koersen if koers.instrument in leden(instrument)]
         vroeger = buiten_de_kluis(koersen, veld.waarnemingen, plan.kluis_begint)
         eerder = standen[instrument][1]
+        if eerder.get("lat", LAT_RENDEMENT) != plan.lat:
+            raise ToetsGeweigerd(
+                f"de ontwikkeltoets van {instrument} is beoordeeld op de lat '{eerder.get('lat', LAT_RENDEMENT)}' "
+                f"en het plan vraagt '{plan.lat}': de kluis blijft dicht"
+            )
         if _data_afdruk(*vroeger) != eerder["data"] or omstandigheden != eerder["omstandigheden"]:
             raise ToetsGeweigerd(
                 f"de data van vóór de kluis of de omstandigheden van {instrument} zijn veranderd sinds de "
@@ -1370,12 +1498,15 @@ def kluistoets(
     per_instrument = {}
     for instrument, opstelling in opstellingen.items():
         naam = f"{plan.hypothese}-poging{poging['nr']}-{instrument}-kluis"
-        cijfers = opstelling.meet(plan.hoofdvariant, veld.kosten, begin, eind, naam).cijfers()
+        meting = opstelling.meet(plan.hoofdvariant, veld.kosten, begin, eind, naam)
+        cijfers = meting.cijfers()
         toen = standen[instrument][1]["voorsprong_per_jaar"]
         per_jaar = cijfers["voorsprong_per_jaar"]
-        gehaald = per_jaar > _SPELING and per_jaar >= 0.5 * toen
+        rust = {"lat": LAT_RUST, **meting.rust()} if plan.lat == LAT_RUST else {}
+        gehaald = rust["rustig"] if rust else per_jaar > _SPELING and per_jaar >= 0.5 * toen
         per_instrument[instrument] = {
             **cijfers,
+            **rust,
             "data": _data_afdruk(opstelling.koersen, opstelling.waarnemingen),
             "ontwikkeling_per_jaar": toen,
             "eisen": {"6": gehaald},
@@ -1409,11 +1540,17 @@ def uitslag_kluis(plan: Toetsplan, logboek: Logboek) -> dict[str, Uitslag]:
                 titel, "gezakt", opmerkingen=("niet in de kluis getoetst: gezakt in de ontwikkelperiode.",)
             )
             continue
-        uitleg = (
-            f"voorsprong per jaar {_procent(cijfers['voorsprong_per_jaar'])} in de kluis tegen "
-            f"{_procent(cijfers['ontwikkeling_per_jaar'])} in de ontwikkelperiode, van {cijfers['eerste'][:10]} "
-            f"tot en met {cijfers['laatste'][:10]}"
-        )
+        if cijfers.get("lat") == LAT_RUST:
+            uitleg = (
+                f"in de kluis {_rusttekst(cijfers)}, van {cijfers['eerste'][:10]} tot en met "
+                f"{cijfers['laatste'][:10]}"
+            )
+        else:
+            uitleg = (
+                f"voorsprong per jaar {_procent(cijfers['voorsprong_per_jaar'])} in de kluis tegen "
+                f"{_procent(cijfers['ontwikkeling_per_jaar'])} in de ontwikkelperiode, van {cijfers['eerste'][:10]} "
+                f"tot en met {cijfers['laatste'][:10]}"
+            )
         opmerkingen = []
         if not uitkomst["apart_proces"]:
             opmerkingen.append("gedraaid zonder apart proces voor de regel; dat telt niet als bewijs.")
