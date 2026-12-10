@@ -2,7 +2,7 @@
 
 Vasthouden = gelijk mandje van 4 metalen, één keer gekocht en niet herschikt. De regel geeft elke maand per
 metaal een gewicht (som hooguit 1, de rest is contant). Beoordeeld wordt:
-  rustig:   rendement >= 75 procent van het mandje en diepste val <= 2/3 van die van het mandje, over heel de
+  rustig:   rendement >= 75 procent van het mandje en diepste val <= 3/4 van die van het mandje, over heel de
             periode en in minstens 3 van 4 vensters (alleen als het mandje positief rendement had; anders geen oordeel);
   eis 5:    de score van de regel (diepste val van de regel / die van het mandje, mits het rendement behouden
             blijft, anders 5) is beter dan die van alle op 9 na van 199 cyclisch verschoven versies van hetzelfde
@@ -24,6 +24,7 @@ import ijking_groepstoets as g  # noqa: E402
 
 DPM, DEV_M, PRE_M, M = g.DPM, g.DEV_M, g.PRE_M, 4
 KOSTEN, VERSIES, HOOGUIT = g.KOSTEN, 199, 9
+TERUGVAL = 0.75  # gekozen door Mohamed op 2026-12-10 voor een mandje (was 2/3)
 
 
 def gewichten(regel, rng, r_all):
@@ -59,7 +60,7 @@ def val(w):
 
 def rustig(wr, wv):
     rend, vast, dv = wr[..., -1] - 1, wv[..., -1] - 1, val(wv)
-    return (rend >= 0.75 * vast) & (val(wr) <= (2 / 3) * dv)
+    return (rend >= 0.75 * vast) & (val(wr) <= TERUGVAL * dv)
 
 
 def score(wr, wv):
@@ -83,7 +84,7 @@ def markt(regel, rng, geval):
     versies = np.stack([np.roll(w, s, axis=0) for s in schuiven])
     s_toeval = score(waarde(r, versies), vast)
     eis5 = int((s_toeval <= s_echt).sum()) <= HOOGUIT
-    return heel and vensters >= 3, eis5, heel and vensters >= 3 and eis5
+    return heel, vensters >= 3, eis5, heel and vensters >= 3 and eis5
 
 
 def main(arg):
@@ -105,7 +106,7 @@ def main(arg):
                 print(f"{naam:<55}{regel:<15}geen oordeel overal", flush=True)
                 continue
             a = np.array(beoordeeld, float).mean(0) * 100
-            print(f"{naam:<55}{regel:<15} beoordeeld {len(beoordeeld)}/{n}  rustig {a[0]:5.1f}%  eis5 {a[1]:5.1f}%  allebei {a[2]:5.1f}%", flush=True)
+            print(f"{naam:<55}{regel:<15} beoordeeld {len(beoordeeld)}/{n}  heel {a[0]:5.1f}%  vensters {a[1]:5.1f}%  eis5 {a[2]:5.1f}%  alles {a[3]:5.1f}%", flush=True)
 
 
 if __name__ == "__main__":
