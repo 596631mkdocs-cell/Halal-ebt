@@ -84,7 +84,7 @@ def markt(regel, rng, geval):
     versies = np.stack([np.roll(w, s, axis=0) for s in schuiven])
     s_toeval = score(waarde(r, versies), vast)
     eis5 = int((s_toeval <= s_echt).sum()) <= HOOGUIT
-    return heel, vensters >= 3, eis5, heel and vensters >= 3 and eis5
+    return heel, vensters >= 3, eis5, heel and eis5
 
 
 def main(arg):
@@ -106,7 +106,7 @@ def main(arg):
                 print(f"{naam:<55}{regel:<15}geen oordeel overal", flush=True)
                 continue
             a = np.array(beoordeeld, float).mean(0) * 100
-            print(f"{naam:<55}{regel:<15} beoordeeld {len(beoordeeld)}/{n}  heel {a[0]:5.1f}%  vensters {a[1]:5.1f}%  eis5 {a[2]:5.1f}%  alles {a[3]:5.1f}%", flush=True)
+            print(f"{naam:<55}{regel:<15} beoordeeld {len(beoordeeld)}/{n}  heel {a[0]:5.1f}%  vensters {a[1]:5.1f}%  eis5 {a[2]:5.1f}%  heel+eis5 (zonder vensters) {a[3]:5.1f}%", flush=True)
 
 
 if __name__ == "__main__":
