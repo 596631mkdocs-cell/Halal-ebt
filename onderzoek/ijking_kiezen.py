@@ -1,0 +1,113 @@
+"""Ontwerpproef voor de toets voor kiezen tussen metalen op de lat 'rust' (nog geen code in de toets zelf).
+
+Vasthouden = gelijk mandje van 4 metalen, één keer gekocht en niet herschikt. De regel geeft elke maand per
+metaal een gewicht (som hooguit 1, de rest is contant). Beoordeeld wordt:
+  rustig:   rendement >= 75 procent van het mandje en diepste val <= 3/4 van die van het mandje, over heel de
+            periode en in minstens 3 van 4 vensters (alleen als het mandje positief rendement had; anders geen oordeel);
+  eis 5:    de score van de regel (diepste val van de regel / die van het mandje, mits het rendement behouden
+            blijft, anders 5) is beter dan die van alle op 9 na van 199 cyclisch verschoven versies van hetzelfde
+            gewichtenpatroon (zelfde belegde deel en zelfde aantal wissels, willekeurig moment).
+Regels: ``beweeglijkheid`` (gewicht 0,25 x min(1, normale / recente beweeglijkheid)), ``toeval`` (elke maand per metaal
+kans 0,8 belegd), ``momentum2`` (de 2 sterkste over 12 maanden, elk 0,5).
+Gebruik: python onderzoek/ijking_kiezen.py [markten per geval]   (numpy nodig)
+"""
+from __future__ import annotations
+
+import os
+import sys
+import zlib
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ijking_groepstoets as g  # noqa: E402
+
+DPM, DEV_M, PRE_M, M = g.DPM, g.DEV_M, g.PRE_M, 4
+KOSTEN, VERSIES, HOOGUIT = g.KOSTEN, 199, 9
+TERUGVAL = 0.75  # gekozen door Mohamed op 2026-12-10 voor een mandje (was 2/3)
+
+
+def gewichten(regel, rng, r_all):
+    """(DEV_M, M) gewichten; maand j beslist met alleen de dagen vóór de maand."""
+    uit = np.zeros((DEV_M, M))
+    for j in range(DEV_M):
+        eind = (PRE_M + j) * DPM  # eerste dag van de maand in r_all
+        if regel == "toeval":
+            uit[j] = 0.25 * (rng.random(M) < 0.8)
+        elif regel == "beweeglijkheid":
+            recent = r_all[eind - 63 : eind].std(0)
+            normaal = r_all[eind - 252 : eind].std(0)
+            uit[j] = 0.25 * np.minimum(1.0, normaal / recent)
+        else:  # momentum2
+            stand = r_all[eind - 252 : eind].sum(0)
+            uit[j, np.argsort(-stand)[:2]] = 0.5
+    return uit
+
+
+def waarde(r, w, kosten=KOSTEN):
+    """r (D, M) dagrendementen, w (..., DEV_M, M) -> waardeverloop (..., D+1)."""
+    wd = np.repeat(w, DPM, axis=-2)
+    vorige = np.concatenate([np.zeros(w.shape[:-2] + (1, M)), w[..., :-1, :]], axis=-2)
+    kost = np.repeat(np.abs(w - vorige).sum(-1) * kosten, DPM, axis=-1)
+    kost = np.where(np.arange(kost.shape[-1]) % DPM == 0, kost, 0.0)
+    f = 1 + (wd * r).sum(-1) - kost
+    return np.concatenate([np.ones(w.shape[:-2] + (1,)), np.cumprod(f, axis=-1)], axis=-1)
+
+
+def val(w):
+    return (1 - w / np.maximum.accumulate(w, axis=-1)).max(axis=-1)
+
+
+def rustig(wr, wv):
+    rend, vast, dv = wr[..., -1] - 1, wv[..., -1] - 1, val(wv)
+    return (rend >= 0.75 * vast) & (val(wr) <= TERUGVAL * dv)
+
+
+def score(wr, wv):
+    behoud = (wr[..., -1] - 1) >= 0.75 * (wv[..., -1] - 1)
+    return np.where(behoud, val(wr) / val(wv), 5.0)
+
+
+def markt(regel, rng, geval):
+    r_all = np.expm1(g.paden(rng, geval)[:, :M])
+    r = r_all[g.N_PRE :]
+    vast = np.concatenate([np.ones((1, M)), np.cumprod(1 + r, axis=0)]).mean(axis=1)  # mandje, één keer gekocht
+    w = gewichten(regel, rng, r_all)
+    wr = waarde(r, w)
+    if vast[-1] <= 1:
+        return None  # geen oordeel
+    stuk = DEV_M // 4 * DPM
+    vensters = sum(rustig(wr[a : a + stuk + 1] / wr[a], vast[a : a + stuk + 1] / vast[a]) for a in range(0, 4 * stuk, stuk))
+    heel = bool(rustig(wr, vast))
+    s_echt = float(score(wr, vast))
+    schuiven = rng.integers(12, DEV_M - 12, size=VERSIES)
+    versies = np.stack([np.roll(w, s, axis=0) for s in schuiven])
+    s_toeval = score(waarde(r, versies), vast)
+    eis5 = int((s_toeval <= s_echt).sum()) <= HOOGUIT
+    return heel, vensters >= 3, eis5, heel and eis5
+
+
+def main(arg):
+    n = int(arg[0]) if arg else 60
+    onrust = {"samenhang": 0.5, "staarten": 5, "onrust": (0.08, 0.0, 0.90)}
+    gevallen = {
+        "ruis stijgend": {"drift": 0.08, "samenhang": 0.5},
+        "ruis vlak": {"drift": 0.0, "samenhang": 0.5},
+        "beweeglijkheid wisselt, stijgend": {"drift": 0.10, **onrust},
+        "beweeglijkheid wisselt, stijgend, onrust na dalingen": {"drift": 0.10, "samenhang": 0.5, "staarten": 5, "onrust": (0.03, 0.08, 0.91), "kant": -1, "klap": (0.01, -4.0)},
+        "trend Sharpe 0,3, stijgend": {"drift": 0.05, **onrust, "trend": 0.06},
+    }
+    for naam, geval in gevallen.items():
+        for regel in ("toeval", "beweeglijkheid", "momentum2"):
+            rng = np.random.default_rng(zlib.crc32((naam + regel).encode()))
+            uit = [markt(regel, rng, geval) for _ in range(n)]
+            beoordeeld = [u for u in uit if u is not None]
+            if not beoordeeld:
+                print(f"{naam:<55}{regel:<15}geen oordeel overal", flush=True)
+                continue
+            a = np.array(beoordeeld, float).mean(0) * 100
+            print(f"{naam:<55}{regel:<15} beoordeeld {len(beoordeeld)}/{n}  heel {a[0]:5.1f}%  vensters {a[1]:5.1f}%  eis5 {a[2]:5.1f}%  heel+eis5 (zonder vensters) {a[3]:5.1f}%", flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
