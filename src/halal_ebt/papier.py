@@ -1,7 +1,7 @@
-"""P1 en P2 op papier: twee deterministische regels op vier metalen, naast het mandje van vasthouden.
+"""P1 tot en met P4 op papier: vier deterministische regels op vier metalen, naast het mandje van vasthouden.
 
 De tekst staat vast in ``logboek/voorregistraties/P1-beweeglijkheid-metalen.md`` en
-``P2-gelijk-gewicht-metalen.md`` (logboekregel 54 tot en met 63). Wat hier staat volgt die tekst; wijkt de code af,
+``P2-gelijk-gewicht-metalen.md`` (logboekregel 54 tot en met 63), P3 en P4 idem (regel 64 tot en met 73). Wat hier staat volgt die tekst; wijkt de code af,
 dan is de code fout. Geen model, geen order: alleen koersen lezen, een papieren kasboek bijhouden.
 
 Een run per dag is genoeg en vaker draaien verandert niets: het eerste volledige koersmoment van een dag telt, en elke
@@ -35,7 +35,8 @@ METALEN = {  # naam: (ticker op de oefenrekening, ISIN, NAV-bestand)
     "palladium": ("VZLBd_EQ", "JE00B1VS3002", "data-ronde2/wisdomtree/physical-palladium-JE00B1VS3002.xlsx"),
 }
 NAMEN = list(METALEN)
-REGELS = ("P1", "P2", "mandje")
+REGELS = ("P1", "P2", "P3", "P4", "mandje")
+TE_BEOORDELEN = ("P1", "P2", "P3", "P4")
 KORT, LANG = 63, 252
 
 
@@ -60,6 +61,34 @@ def gewichten_p1(rendementen: dict[str, list[float]]) -> dict[str, float]:
 
 def gewichten_p2() -> dict[str, float]:
     return {naam: 0.25 for naam in NAMEN}
+
+
+def gewichten_p3(rendementen: dict[str, list[float]]) -> dict[str, float]:
+    """De twee metalen met het hoogste rendement over de 252 dagen die 21 dagen eerder eindigen, elk 50 procent."""
+    score = {}
+    for naam in NAMEN:
+        r = rendementen[naam]
+        if len(r) < LANG + 21:
+            raise ValueError(f"{naam}: minder dan {LANG + 21} dagrendementen")
+        groei = 1.0
+        for x in r[-(LANG + 21) : -21]:
+            groei *= 1.0 + x
+        score[naam] = groei - 1.0
+    beste = sorted(NAMEN, key=lambda n: (-score[n], NAMEN.index(n)))[:2]
+    return {naam: 0.5 if naam in beste else 0.0 for naam in NAMEN}
+
+
+def gewichten_p4(rendementen: dict[str, list[float]]) -> dict[str, float]:
+    """Gewicht omgekeerd aan v63, de standaardafwijking van de laatste 63 dagrendementen; samen 1."""
+    omgekeerd = {}
+    for naam in NAMEN:
+        r = rendementen[naam]
+        if len(r) < KORT:
+            raise ValueError(f"{naam}: minder dan {KORT} dagrendementen")
+        v = pstdev(r[-KORT:])
+        omgekeerd[naam] = 1.0 / v if v > 0 else 1e9
+    som = sum(omgekeerd.values())
+    return {naam: omgekeerd[naam] / som for naam in NAMEN}
 
 
 # ------------------------------------------------------------------ het dossier
@@ -195,8 +224,9 @@ def draai(data: str | Path, staat: str | Path, nu: datetime, prijzen: dict[str, 
         kas = boek[-1]["kas"] if boek else nieuw_kasboek()
         besluit = None
         if not boek or boek[-1]["maand"] != maand:
-            if regel == "P1":
-                doel = gewichten_p1(rendementen_uit(nav_reeksen(data), koersen[:-1]))
+            if regel in ("P1", "P3", "P4"):
+                rend = rendementen_uit(nav_reeksen(data), koersen[:-1])
+                doel = {"P1": gewichten_p1, "P3": gewichten_p3, "P4": gewichten_p4}[regel](rend)
             else:
                 doel = gewichten_p2()
             if regel == "mandje":
@@ -231,7 +261,7 @@ def meet(staat: str | Path, tot: date | None = None) -> dict:
             w = [r["waarde"] for r in rijen]
             uit[regel] = {"dagen": len(w), "rendement": w[-1] / START_EURO - 1.0, "diepste_val": grootste_val([START_EURO] + w)}
     mandje = uit.get("mandje")
-    for regel in ("P1", "P2"):
+    for regel in TE_BEOORDELEN:
         r = uit.get(regel)
         if r and mandje:
             vast = mandje["rendement"]

@@ -50,7 +50,7 @@ def test_draai_idempotent_en_ketting(tmp_path, monkeypatch):
     assert eerste["melding"] == "klaar"
     assert papier.draai("x", tmp_path, nu.replace(hour=15), PRIJZEN)["melding"] == "vandaag al vastgelegd"
     volgende = papier.draai("x", tmp_path, datetime(2026, 12, 15, 9, 10, tzinfo=UTC), {**PRIJZEN, "goud": 101.0})
-    assert volgende["nieuw_besluit"] == {"P1": False, "P2": False, "mandje": False}
+    assert volgende["nieuw_besluit"] == {r: False for r in papier.REGELS}
     nieuwe_maand = papier.draai("x", tmp_path, datetime(2027, 1, 4, 9, 10, tzinfo=UTC), PRIJZEN)
     assert nieuwe_maand["nieuw_besluit"]["P2"] is True
     for r in papier.REGELS:
@@ -62,3 +62,26 @@ def test_draai_idempotent_en_ketting(tmp_path, monkeypatch):
 def test_voor_de_eerste_dag_en_zonder_koers(tmp_path):
     assert papier.draai("x", tmp_path, datetime(2026, 12, 11, 9, tzinfo=UTC), PRIJZEN)["melding"] == "nog niet begonnen"
     assert papier.draai("x", tmp_path, datetime(2026, 12, 14, 9, tzinfo=UTC), None)["open"] is True
+
+
+def test_p3_kiest_de_twee_sterkste():
+    r = {n: [0.0] * 300 for n in papier.NAMEN}
+    r["goud"] = [0.001] * 300
+    r["platina"] = [0.002] * 300
+    r["zilver"] = [-0.001] * 300
+    gew = papier.gewichten_p3(r)
+    assert gew == {"goud": 0.5, "zilver": 0.0, "platina": 0.5, "palladium": 0.0}
+
+
+def test_p3_negeert_de_laatste_maand():
+    r = {n: [0.001] * 300 for n in papier.NAMEN}
+    r["zilver"] = [0.0] * 279 + [0.5] * 21  # alleen de laatste 21 dagen: telt niet mee
+    assert papier.gewichten_p3(r)["zilver"] == 0.0
+
+
+def test_p4_gewichten_tellen_op_tot_een_en_wild_weegt_minder():
+    r = {n: [0.001 * (-1) ** i for i in range(100)] for n in papier.NAMEN}
+    r["zilver"] = [0.02 * (-1) ** i for i in range(100)]
+    gew = papier.gewichten_p4(r)
+    assert sum(gew.values()) == pytest.approx(1.0)
+    assert gew["zilver"] < gew["goud"]
