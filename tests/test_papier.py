@@ -1,0 +1,64 @@
+import json
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+
+from halal_ebt import papier
+from halal_ebt.kern import UTC
+
+PRIJZEN = {"goud": 100.0, "zilver": 20.0, "platina": 50.0, "palladium": 40.0}
+
+
+def test_p2_gelijk_gewicht_en_kosten(tmp_path):
+    kas = papier.nieuw_kasboek()
+    kas = papier.herschik(kas, PRIJZEN, papier.gewichten_p2())
+    assert kas["contant"] >= 0
+    assert papier.waarde(kas, PRIJZEN) == pytest.approx(1000 * (1 - 0.002 / 1.002), rel=1e-6)
+    assert all(v > 0 for v in kas["stukken"].values())
+
+
+def test_herschikken_verkoopt_wat_te_zwaar_is():
+    kas = papier.herschik(papier.nieuw_kasboek(), PRIJZEN, papier.gewichten_p2())
+    nieuw = {**PRIJZEN, "goud": 200.0}
+    kas2 = papier.herschik(kas, nieuw, papier.gewichten_p2())
+    waarde = papier.waarde(kas2, nieuw)
+    assert kas2["stukken"]["goud"] * 200.0 == pytest.approx(0.25 * waarde, rel=0.01)
+    assert kas2["contant"] >= -1e-9
+
+
+def test_p1_rustig_als_beweeglijkheid_toeneemt():
+    rustig = [0.001 * (-1) ** i for i in range(300)]
+    wild = rustig[:-63] + [0.05 * (-1) ** i for i in range(63)]
+    r = {n: wild for n in papier.NAMEN}
+    gew = papier.gewichten_p1(r)
+    assert all(0 < g < 0.25 for g in gew.values())
+    r = {n: rustig for n in papier.NAMEN}
+    assert papier.gewichten_p1(r) == {n: 0.25 for n in papier.NAMEN} or all(g <= 0.25 for g in papier.gewichten_p1(r).values())
+
+
+def test_p1_te_weinig_geschiedenis():
+    with pytest.raises(ValueError):
+        papier.gewichten_p1({n: [0.01] * 10 for n in papier.NAMEN})
+
+
+def test_draai_idempotent_en_ketting(tmp_path, monkeypatch):
+    nav = {n: [(date(2025, 1, 1) , 1.0)] for n in papier.NAMEN}
+    monkeypatch.setattr(papier, "nav_reeksen", lambda data: {n: [(date(2020, 1, 1 + 0), 100.0 + ((-1) ** i) * 0.1 * (1 + i % 3)) for i in range(400)] for n in papier.NAMEN})
+    nu = datetime(2026, 12, 14, 9, 10, tzinfo=UTC)
+    eerste = papier.draai("x", tmp_path, nu, PRIJZEN)
+    assert eerste["melding"] == "klaar"
+    assert papier.draai("x", tmp_path, nu.replace(hour=15), PRIJZEN)["melding"] == "vandaag al vastgelegd"
+    volgende = papier.draai("x", tmp_path, datetime(2026, 12, 15, 9, 10, tzinfo=UTC), {**PRIJZEN, "goud": 101.0})
+    assert volgende["nieuw_besluit"] == {"P1": False, "P2": False, "mandje": False}
+    nieuwe_maand = papier.draai("x", tmp_path, datetime(2027, 1, 4, 9, 10, tzinfo=UTC), PRIJZEN)
+    assert nieuwe_maand["nieuw_besluit"]["P2"] is True
+    for r in papier.REGELS:
+        assert papier.controleer_ketting(tmp_path / f"kasboek-{r}.jsonl") == []
+    uit = papier.meet(tmp_path)
+    assert set(uit) == set(papier.REGELS)
+
+
+def test_voor_de_eerste_dag_en_zonder_koers(tmp_path):
+    assert papier.draai("x", tmp_path, datetime(2026, 12, 11, 9, tzinfo=UTC), PRIJZEN)["melding"] == "nog niet begonnen"
+    assert papier.draai("x", tmp_path, datetime(2026, 12, 14, 9, tzinfo=UTC), None)["open"] is True
