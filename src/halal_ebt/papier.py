@@ -1,0 +1,267 @@
+"""P1 en P2 op papier: twee deterministische regels op vier metalen, naast het mandje van vasthouden.
+
+De tekst staat vast in ``logboek/voorregistraties/P1-beweeglijkheid-metalen.md`` en
+``P2-gelijk-gewicht-metalen.md`` (logboekregel 54 tot en met 63). Wat hier staat volgt die tekst; wijkt de code af,
+dan is de code fout. Geen model, geen order: alleen koersen lezen, een papieren kasboek bijhouden.
+
+Een run per dag is genoeg en vaker draaien verandert niets: het eerste volledige koersmoment van een dag telt, en elke
+maand wordt één keer beslist.
+
+    python -m halal_ebt.papier run --data DATA --staat STAAT
+    python -m halal_ebt.papier meet --data DATA --staat STAAT
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from datetime import date, datetime
+from pathlib import Path
+from statistics import pstdev
+
+from . import laders
+from .gevoel.bronnen import Trading212
+from .kern import UTC, tijd_naar_tekst, vaste_json, vingerafdruk
+
+EERSTE_DAG = date(2026, 12, 14)
+START_EURO = 1000.0
+KOSTEN = 0.002  # per order, deel van de omzet
+METALEN = {  # naam: (ticker op de oefenrekening, ISIN, NAV-bestand)
+    "goud": ("PHAUa_EQ", "JE00B1VS3770", "data-live/wisdomtree/physical-gold-JE00B1VS3770.xlsx"),
+    "zilver": ("PHAGa_EQ", "JE00B1VS3333", "data-live/wisdomtree/physical-silver-JE00B1VS3333.xlsx"),
+    "platina": ("VZLAd_EQ", "JE00B1VS2W53", "data-ronde2/wisdomtree/physical-platinum-JE00B1VS2W53.xlsx"),
+    "palladium": ("VZLBd_EQ", "JE00B1VS3002", "data-ronde2/wisdomtree/physical-palladium-JE00B1VS3002.xlsx"),
+}
+NAMEN = list(METALEN)
+REGELS = ("P1", "P2", "mandje")
+KORT, LANG = 63, 252
+
+
+# ------------------------------------------------------------------ de regels (zuiver)
+
+
+def dagrendementen(prijzen: list[float]) -> list[float]:
+    return [b / a - 1.0 for a, b in zip(prijzen, prijzen[1:])]
+
+
+def gewichten_p1(rendementen: dict[str, list[float]]) -> dict[str, float]:
+    """0,25 x min(1; v252 / v63) per metaal, met v de standaardafwijking van de laatste 252 en 63 dagrendementen."""
+    uit = {}
+    for naam in NAMEN:
+        r = rendementen[naam]
+        if len(r) < LANG:
+            raise ValueError(f"{naam}: minder dan {LANG} dagrendementen")
+        v63, v252 = pstdev(r[-KORT:]), pstdev(r[-LANG:])
+        uit[naam] = 0.25 if v63 <= 0 else 0.25 * min(1.0, v252 / v63)
+    return uit
+
+
+def gewichten_p2() -> dict[str, float]:
+    return {naam: 0.25 for naam in NAMEN}
+
+
+# ------------------------------------------------------------------ het dossier
+
+
+def nav_reeksen(data: str | Path) -> dict[str, list[tuple[date, float]]]:
+    data = Path(data)
+    return {naam: laders.wisdomtree_nav(data / pad)[1] for naam, (_, _, pad) in METALEN.items()}
+
+
+def rendementen_uit(nav: dict[str, list[tuple[date, float]]], koersen: list[dict]) -> dict[str, list[float]]:
+    """Dagrendementen uit de NAV tot de laatste NAV-datum, daarna uit de vastgelegde dagkoersen.
+
+    De sprong van NAV (dollar) naar eigen koers (euro) telt niet mee, en dagen zonder koers ook niet.
+    """
+    uit = {}
+    for naam in NAMEN:
+        reeks = [w for _, w in nav[naam]]
+        eigen = [k["prijzen"][naam] for k in koersen if naam in k["prijzen"]]
+        uit[naam] = dagrendementen(reeks) + dagrendementen(eigen)
+    return uit
+
+
+# ------------------------------------------------------------------ opslag
+
+
+def _lees(pad: Path) -> list[dict]:
+    if not pad.exists():
+        return []
+    with open(pad, encoding="utf-8") as f:
+        return [json.loads(r) for r in f if r.strip()]
+
+
+def _voeg_toe(pad: Path, regel: dict) -> dict:
+    regels = _lees(pad)
+    kern = {**regel, "nr": len(regels) + 1, "vorige": regels[-1]["hash"] if regels else "0" * 64}
+    kern["hash"] = vingerafdruk(vaste_json(kern))
+    pad.parent.mkdir(parents=True, exist_ok=True)
+    with open(pad, "a", encoding="utf-8", newline="\n") as f:
+        f.write(vaste_json(kern).decode("utf-8") + "\n")
+        f.flush()
+    return kern
+
+
+def controleer_ketting(pad: Path) -> list[str]:
+    problemen, vorige = [], "0" * 64
+    for i, r in enumerate(_lees(pad), 1):
+        kern = {k: v for k, v in r.items() if k != "hash"}
+        if r.get("nr") != i or r.get("vorige") != vorige or r.get("hash") != vingerafdruk(vaste_json(kern)):
+            problemen.append(f"{pad.name} regel {i} klopt niet")
+        vorige = r.get("hash", "")
+    return problemen
+
+
+# ------------------------------------------------------------------ het kasboek
+
+
+def nieuw_kasboek() -> dict:
+    return {"contant": START_EURO, "stukken": {n: 0.0 for n in NAMEN}, "gewichten": None, "gekocht": False}
+
+
+def waarde(kas: dict, prijzen: dict[str, float]) -> float:
+    return kas["contant"] + sum(kas["stukken"][n] * prijzen[n] for n in NAMEN)
+
+
+def herschik(kas: dict, prijzen: dict[str, float], doel: dict[str, float]) -> dict:
+    """Verkoop eerst wat te zwaar is, koop dan wat te licht is; 0,2 procent van de omzet per order."""
+    totaal = waarde(kas, prijzen)
+    stukken, contant = dict(kas["stukken"]), kas["contant"]
+    verschil = {n: doel[n] * totaal - stukken[n] * prijzen[n] for n in NAMEN}
+    for n in NAMEN:  # verkopen
+        if verschil[n] < 0:
+            omzet = -verschil[n]
+            stukken[n] -= omzet / prijzen[n]
+            contant += omzet * (1 - KOSTEN)
+    for n in NAMEN:  # kopen: de kosten gaan van de koopsom af, zodat contant niet onder nul komt
+        if verschil[n] > 0:
+            bedrag = min(verschil[n], contant / (1 + KOSTEN))
+            stukken[n] += bedrag / prijzen[n]
+            contant -= bedrag * (1 + KOSTEN)
+    return {**kas, "contant": contant, "stukken": stukken, "gewichten": doel, "gekocht": True}
+
+
+def drie_boeken(staat: Path) -> dict[str, list[dict]]:
+    return {r: _lees(staat / f"kasboek-{r}.jsonl") for r in REGELS}
+
+
+# ------------------------------------------------------------------ de run
+
+
+def lees_prijzen(bron: Trading212 | None = None) -> tuple[datetime, dict[str, float]] | None:
+    """De ``currentPrice`` van de vier ETC's, in euro. ``None`` als er één ontbreekt: dan telt de dag nog niet."""
+    bron = bron or Trading212()
+    antwoord, binnen = bron._json("https://demo.trading212.com/api/v0/equity/positions")
+    posities = antwoord.get("items") if isinstance(antwoord, dict) else antwoord
+    per_ticker = {}
+    for p in posities if isinstance(posities, list) else []:
+        i = p.get("instrument") if isinstance(p.get("instrument"), dict) else {}
+        per_ticker[i.get("ticker") or p.get("ticker")] = (p, i)
+    prijzen = {}
+    for naam, (ticker, isin, _) in METALEN.items():
+        if ticker not in per_ticker:
+            return None
+        p, i = per_ticker[ticker]
+        if i.get("currency") != "EUR" or i.get("isin") not in (None, isin):
+            return None
+        koers = float(p.get("currentPrice") or 0)
+        if not koers > 0 or math.isinf(koers):
+            return None
+        prijzen[naam] = koers
+    return binnen, prijzen
+
+
+def draai(data: str | Path, staat: str | Path, nu: datetime, prijzen: dict[str, float] | None) -> dict:
+    """Eén run: de dagkoersen, de beslissing van de maand, de waarde van de dag. Geeft een korte melding terug."""
+    staat = Path(staat)
+    dag = nu.date()
+    if dag < EERSTE_DAG:
+        return {"melding": "nog niet begonnen"}
+    if prijzen is None:
+        return {"melding": "geen volledige koers", "open": True}
+    koersboek = staat / "koersen.jsonl"
+    koersen = _lees(koersboek)
+    if any(k["dag"] == dag.isoformat() for k in koersen):
+        return {"melding": "vandaag al vastgelegd"}
+    _voeg_toe(koersboek, {"dag": dag.isoformat(), "tijd": tijd_naar_tekst(nu), "prijzen": prijzen})
+    koersen = _lees(koersboek)
+    maand = dag.strftime("%Y-%m")
+    verwerkt = {}
+    for regel in REGELS:
+        pad = staat / f"kasboek-{regel}.jsonl"
+        boek = _lees(pad)
+        kas = boek[-1]["kas"] if boek else nieuw_kasboek()
+        besluit = None
+        if not boek or boek[-1]["maand"] != maand:
+            if regel == "P1":
+                doel = gewichten_p1(rendementen_uit(nav_reeksen(data), koersen[:-1]))
+            else:
+                doel = gewichten_p2()
+            if regel == "mandje":
+                if not kas["gekocht"]:
+                    kas = herschik(kas, prijzen, doel)
+            else:
+                kas = herschik(kas, prijzen, doel)
+            besluit = doel
+        _voeg_toe(pad, {"dag": dag.isoformat(), "maand": maand, "tijd": tijd_naar_tekst(nu), "besluit": besluit,
+                        "kas": kas, "waarde": waarde(kas, prijzen)})
+        verwerkt[regel] = besluit is not None
+    return {"melding": "klaar", "nieuw_besluit": verwerkt}
+
+
+# ------------------------------------------------------------------ meten
+
+
+def grootste_val(waarden: list[float]) -> float:
+    top, ergste = -math.inf, 0.0
+    for w in waarden:
+        top = max(top, w)
+        ergste = max(ergste, 1.0 - w / top)
+    return ergste
+
+
+def meet(staat: str | Path, tot: date | None = None) -> dict:
+    boeken = drie_boeken(Path(staat))
+    uit = {}
+    for regel, boek in boeken.items():
+        rijen = [r for r in boek if tot is None or date.fromisoformat(r["dag"]) <= tot]
+        if rijen:
+            w = [r["waarde"] for r in rijen]
+            uit[regel] = {"dagen": len(w), "rendement": w[-1] / START_EURO - 1.0, "diepste_val": grootste_val([START_EURO] + w)}
+    mandje = uit.get("mandje")
+    for regel in ("P1", "P2"):
+        r = uit.get(regel)
+        if r and mandje:
+            vast = mandje["rendement"]
+            nodig = 0.75 * vast if vast > 0 else vast
+            r["rustig"] = bool(
+                mandje["diepste_val"] > 0 and r["rendement"] >= nodig and r["diepste_val"] <= 0.75 * mandje["diepste_val"]
+            )
+            r["oordeel"] = "geen oordeel (mandje had geen positief rendement)" if vast <= 0 else ("rustig" if r["rustig"] else "niet rustig")
+    return uit
+
+
+def _hoofd(argv: list[str]) -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("opdracht", choices=("run", "meet"))
+    p.add_argument("--data", default="/mnt/project-files/halal-ebt/")
+    p.add_argument("--staat", default="/mnt/project-files/halal-ebt/papier/")
+    a = p.parse_args(argv)
+    if a.opdracht == "meet":
+        for regel, cijfers in meet(a.staat).items():
+            print(regel, json.dumps(cijfers, ensure_ascii=False))
+        return 0
+    meting = lees_prijzen()
+    nu = meting[0] if meting else datetime.now(UTC)
+    uitkomst = draai(a.data, a.staat, nu, meting[1] if meting else None)
+    print(json.dumps(uitkomst, ensure_ascii=False))
+    problemen = [m for r in REGELS for m in controleer_ketting(Path(a.staat) / f"kasboek-{r}.jsonl")]
+    for m in problemen:
+        print(m)
+    return 1 if uitkomst.get("open") else (2 if problemen else 0)
+
+
+if __name__ == "__main__":
+    sys.exit(_hoofd(sys.argv[1:]))
