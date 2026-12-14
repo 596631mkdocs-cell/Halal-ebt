@@ -208,12 +208,16 @@ def draai(data: str | Path, staat: str | Path, nu: datetime, prijzen: dict[str, 
     dag = nu.date()
     if dag < EERSTE_DAG:
         return {"melding": "nog niet begonnen"}
+    if dag.weekday() >= 5:
+        return {"melding": "geen handelsdag"}
     if prijzen is None:
         return {"melding": "geen volledige koers", "open": True}
     koersboek = staat / "koersen.jsonl"
     koersen = _lees(koersboek)
     if any(k["dag"] == dag.isoformat() for k in koersen):
         return {"melding": "vandaag al vastgelegd"}
+    if koersen and koersen[-1]["prijzen"] == prijzen:
+        return {"melding": "geen nieuwe koers (beurs dicht of niets bewogen): de dag telt niet"}
     _voeg_toe(koersboek, {"dag": dag.isoformat(), "tijd": tijd_naar_tekst(nu), "prijzen": prijzen})
     koersen = _lees(koersboek)
     maand = dag.strftime("%Y-%m")
