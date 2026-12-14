@@ -85,3 +85,10 @@ def test_p4_gewichten_tellen_op_tot_een_en_wild_weegt_minder():
     gew = papier.gewichten_p4(r)
     assert sum(gew.values()) == pytest.approx(1.0)
     assert gew["zilver"] < gew["goud"]
+
+
+def test_weekend_en_ongewijzigde_koers_tellen_niet(tmp_path, monkeypatch):
+    monkeypatch.setattr(papier, "nav_reeksen", lambda data: {n: [(date(2020, 1, 1), 100.0 + (i % 3)) for i in range(400)] for n in papier.NAMEN})
+    assert papier.draai("x", tmp_path, datetime(2026, 12, 19, 9, tzinfo=UTC), PRIJZEN)["melding"] == "geen handelsdag"
+    assert papier.draai("x", tmp_path, datetime(2026, 12, 14, 9, tzinfo=UTC), PRIJZEN)["melding"] == "klaar"
+    assert papier.draai("x", tmp_path, datetime(2026, 12, 15, 9, tzinfo=UTC), PRIJZEN)["melding"].startswith("geen nieuwe koers")
