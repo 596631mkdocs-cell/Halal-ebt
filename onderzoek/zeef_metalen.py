@@ -1,0 +1,153 @@
+"""De snelle zeef voor regels op vier metalen (goud, zilver, platina, palladium), op historische koersen.
+
+Eén run per regel: de hoofdvariant, over de hele ontwikkelperiode, met het gewone kostenmodel. Vasthouden is het
+gelijke mandje, één keer gekocht. De regel beslist op de eerste handelsdag van de maand met de koersen tot en met de
+laatste handelsdag van de maand ervoor en voert uit tegen het slot van de eerste handelsdag van de maand (een dag
+vertraging, nooit vooruitkijken). Een run is "rustig" als het rendement na kosten minstens 75 procent van dat van het
+mandje is en de diepste val hooguit 3/4 van die van het mandje (de lat 'rust', mandje-maat van 10 december 2026, geen
+vensters). Eis 5: de score (diepste val gedeeld door die van het mandje, mits het rendement behouden blijft, anders 5) is
+beter dan die van alle op 9 na van 199 cyclisch verschoven versies van hetzelfde gewichtenpatroon. Heeft het mandje geen
+positief rendement, dan is er geen oordeel.
+
+    python onderzoek/zeef_metalen.py kunstmatig            # proef op kunstmatige koersen, geen echte data
+    python onderzoek/zeef_metalen.py echt DATA PERIODE_BEGIN PERIODE_EIND REGEL [REGEL ...]
+
+``DATA`` is de map die ``halal_ebt.papier.nav_reeksen`` leest (bevat data-live/ en data-ronde2/). Heeft numpy nodig.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import date
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+from halal_ebt import laders, papier  # noqa: E402
+
+KOSTEN, VERSIES, HOOGUIT = 0.002, 199, 9
+NAMEN = papier.NAMEN
+
+
+def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
+    """Gewichten voor één beslismoment uit de dagkoersen tot dan (arrays per metaal, oud naar nieuw)."""
+    rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
+    r = {n: list(rend[n]) for n in NAMEN}
+    return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()
+
+
+def waarde_pad(prijs: np.ndarray, uitvoer: list[int], w: np.ndarray, kosten: float = KOSTEN) -> np.ndarray:
+    """Waardeverloop per handelsdag. ``w`` (maanden, 4): gewichten, uitgevoerd op de dagindex ``uitvoer[m]``."""
+    n = prijs.shape[0]
+    stukken, contant = np.zeros(4), 1.0
+    waarde = np.empty(n)
+    m = 0
+    for d in range(n):
+        if m < len(uitvoer) and d == uitvoer[m]:
+            tot = contant + (stukken * prijs[d]).sum()
+            doel = w[m] * tot
+            nu = stukken * prijs[d]
+            for i in np.argsort(doel - nu):  # eerst verkopen
+                verschil = doel[i] - nu[i]
+                if verschil < 0:
+                    stukken[i] += verschil / prijs[d, i]
+                    contant += -verschil * (1 - kosten)
+            for i in range(4):
+                verschil = doel[i] - stukken[i] * prijs[d, i]
+                if verschil > 0:
+                    bedrag = min(verschil, contant / (1 + kosten))
+                    stukken[i] += bedrag / prijs[d, i]
+                    contant -= bedrag * (1 + kosten)
+            m += 1
+        waarde[d] = contant + (stukken * prijs[d]).sum()
+    return waarde
+
+
+def val(w: np.ndarray) -> float:
+    return float((1 - w / np.maximum.accumulate(w)).max())
+
+
+def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: date, rng=None) -> dict:
+    """De snelle zeef voor één regel. ``prijs`` (dagen, 4) in euro, oud naar nieuw, met voorgeschiedenis."""
+    rng = rng or np.random.default_rng(0)
+    idx = [i for i, d in enumerate(dagen) if begin <= d <= eind]
+    eerste = idx[0]
+    maanden = sorted({(dagen[i].year, dagen[i].month) for i in idx})
+    uitvoer = []
+    for jr, mnd in maanden:
+        uitvoer.append(next(i for i in idx if (dagen[i].year, dagen[i].month) == (jr, mnd)))
+    # beslissing met koersen tot en met de dag ervoor, uitvoering op de beslisdag zelf (slot): een dag vertraging
+    w = np.zeros((len(uitvoer), 4))
+    for k, u in enumerate(uitvoer):
+        hist = {n: prijs[: u, j] for j, n in enumerate(NAMEN)}
+        w[k] = [gewichten_regel(regel, hist)[n] for n in NAMEN]
+    p = prijs[eerste : idx[-1] + 1]
+    uit_rel = [u - eerste for u in uitvoer]
+    wr = waarde_pad(p, uit_rel, w)
+    mandje = (p / p[0]).mean(axis=1) * (1 - KOSTEN)
+    wr, mandje = wr / wr[0], mandje / mandje[0]
+    ren_r, ren_m = wr[-1] - 1, mandje[-1] - 1
+    uit = {"regel": regel, "begin": begin.isoformat(), "eind": eind.isoformat(), "maanden": len(uitvoer),
+           "rendement": ren_r, "rendement_mandje": ren_m, "val": val(wr), "val_mandje": val(mandje)}
+    if ren_m <= 0:
+        uit["oordeel"] = "geen oordeel (mandje had geen positief rendement)"
+        return uit
+    nodig = 0.75 * ren_m
+    uit["rustig"] = bool(ren_r >= nodig and val(wr) <= 0.75 * val(mandje))
+    def score(wp):
+        r_ = wp[-1] - 1
+        return val(wp) / val(mandje) if r_ >= nodig else 5.0
+    s_echt = score(wr)
+    verschuif = rng.integers(2, len(uitvoer) - 2, size=VERSIES)
+    if np.allclose(w, w[0]):  # vaste gewichten: verschuiven verandert niets, dus de toets op toeval kan niets zeggen
+        uit["eis5"] = None
+        uit["oordeel"] = "rustig, maar niet van toeval te onderscheiden" if uit["rustig"] else "gezakt"
+        return uit
+    def pad(wm):
+        x = waarde_pad(p, uit_rel, wm)
+        return x / x[0]
+    s_toeval = np.array([score(pad(np.roll(w, int(s), axis=0))) for s in verschuif])
+    uit["eis5_even_goed"] = int((s_toeval <= s_echt).sum())
+    uit["eis5"] = uit["eis5_even_goed"] <= HOOGUIT
+    uit["geslaagd"] = bool(uit["rustig"] and uit["eis5"])
+    uit["oordeel"] = "geslaagd" if uit["geslaagd"] else "gezakt"
+    return uit
+
+
+def echte_data(data: str) -> tuple[list[date], np.ndarray]:
+    """Dagkoersen in euro, de dagen waarop alle vier een koers hebben."""
+    eurusd = laders.ecb_reeks(os.path.join(data, "data-live", "ecb", "eurusd.csv"), "eurusd")
+    per = {}
+    for naam, (_, _, pad) in papier.METALEN.items():
+        nav = laders.wisdomtree_nav(os.path.join(data, pad))[1]
+        per[naam] = {k.tijd.date(): k.slot for k in laders.in_euro(naam, nav, eurusd)}
+    gedeeld = sorted(set.intersection(*[set(v) for v in per.values()]))
+    return gedeeld, np.array([[per[n][d] for n in NAMEN] for d in gedeeld])
+
+
+def kunstmatig(zaad: int = 1) -> tuple[list[date], np.ndarray]:
+    rng = np.random.default_rng(zaad)
+    n = 252 * 14
+    dagen = [date.fromordinal(date(2010, 12, 1).toordinal() + i + 2 * (i // 5)) for i in range(n)]
+    r = rng.standard_normal((n, 4)) * np.array([0.010, 0.018, 0.014, 0.020]) + 0.0003
+    return dagen, 100 * np.exp(np.cumsum(r, axis=0))
+
+
+def main(a: list[str]) -> int:
+    if a[:1] == ["kunstmatig"]:
+        dagen, prijs = kunstmatig()
+        begin, eind, regels = date(2012, 1, 1), date(2022, 12, 31), list(("P1", "P2", "P3", "P4"))
+    elif a[:1] == ["echt"] and len(a) >= 5:
+        dagen, prijs = echte_data(a[1])
+        begin, eind, regels = date.fromisoformat(a[2]), date.fromisoformat(a[3]), a[4:]
+    else:
+        print(__doc__)
+        return 2
+    for regel in regels:
+        print(json.dumps(zeef(regel, dagen, prijs, begin, eind), ensure_ascii=False), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
