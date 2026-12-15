@@ -38,6 +38,12 @@ def gewichten(regel, rng, r_all):
             recent = r_all[eind - 63 : eind].std(0)
             normaal = r_all[eind - 252 : eind].std(0)
             uit[j] = 0.25 * np.minimum(1.0, normaal / recent)
+        elif regel == "halloween":  # belegd van november tot en met april (de dev-periode begint in januari)
+            uit[j] = 0.25 if (j % 12) in (0, 1, 2, 3, 10, 11) else 0.0
+        elif regel == "trend10":  # per metaal 0,25 als het slot boven het gemiddelde van de laatste 210 dagen ligt
+            for i in range(M):
+                koers = np.cumprod(1 + r_all[eind - 210 : eind, i])
+                uit[j, i] = 0.25 * (koers[-1] > koers.mean())
         else:  # momentum2
             stand = r_all[eind - 252 : eind].sum(0)
             uit[j, np.argsort(-stand)[:2]] = 0.5
@@ -98,7 +104,7 @@ def main(arg):
         "trend Sharpe 0,3, stijgend": {"drift": 0.05, **onrust, "trend": 0.06},
     }
     for naam, geval in gevallen.items():
-        for regel in ("toeval", "beweeglijkheid", "momentum2"):
+        for regel in ("toeval", "beweeglijkheid", "momentum2", "trend10", "halloween"):
             rng = np.random.default_rng(zlib.crc32((naam + regel).encode()))
             uit = [markt(regel, rng, geval) for _ in range(n)]
             beoordeeld = [u for u in uit if u is not None]
