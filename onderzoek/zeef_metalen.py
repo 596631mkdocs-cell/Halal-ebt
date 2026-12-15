@@ -32,6 +32,8 @@ NAMEN = papier.NAMEN
 
 def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     """Gewichten voor één beslismoment uit de dagkoersen tot dan (arrays per metaal, oud naar nieuw)."""
+    if naam == "I1":  # 0,25 per metaal als het laatste slot boven het gemiddelde van de laatste 210 dagen ligt
+        return {n: 0.25 if hist[n][-1] > hist[n][-210:].mean() else 0.0 for n in NAMEN}
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
     return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()
