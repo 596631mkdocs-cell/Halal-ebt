@@ -182,7 +182,7 @@ def gewichten(regel, rng, r_all):
             else:
                 niv = np.cumprod(1 + rr.mean(1))
                 uit[j] = 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2
-        elif regel in tuple(f"E{i}" for i in range(27, 67)):
+        elif regel in tuple(f"E{i}" for i in range(27, 77)):
             rr = r_all[eind - 252 : eind]
             H = np.cumprod(1 + rr, axis=0).T
             uit[j] = zm.nieuw_w(regel, H, rr.T[:, 1:])
@@ -214,11 +214,11 @@ def val(w):
 
 def rustig(wr, wv):
     rend, vast, dv = wr[..., -1] - 1, wv[..., -1] - 1, val(wv)
-    return (rend >= 0.75 * vast) & (val(wr) <= TERUGVAL * dv)
+    return (rend >= zm.BEHOUD * vast) & (val(wr) <= TERUGVAL * dv)
 
 
 def score(wr, wv):
-    behoud = (wr[..., -1] - 1) >= 0.75 * (wv[..., -1] - 1)
+    behoud = (wr[..., -1] - 1) >= zm.BEHOUD * (wv[..., -1] - 1)
     return np.where(behoud, val(wr) / val(wv), 5.0)
 
 

@@ -27,12 +27,17 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from halal_ebt import laders, papier  # noqa: E402
 
 KOSTEN, VERSIES, HOOGUIT = 0.002, 199, 9
+BEHOUD = float(os.environ.get("BEHOUD", "1.0"))  # rendement minstens zoveel van het mandje; 0,75 tot 2026-12-17 21:22 UTC, daarna 1,0 (Mohamed)
 NAMEN = papier.NAMEN
 DAGELIJKS = {"D1": "E17", "D2": "E18", "D3": "E19", "D4": "E20", "D5": "E21", "D6": "E36", "D7": "E33", "D8": "E11", "D9": "E26", "D10": "E16"}  # dezelfde tekst, elke handelsdag
 _NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
 
 COMBI = {  # naam: (soort, onderdelen)
     "E47": ("vol", ["E37"]), "E48": ("vol", ["E42"]), "E49": ("vol", ["E45"]),
+    "E67": ("gem", ["E37", "E42"]), "E68": ("gem", ["E37", "E27"]), "E69": ("gem", ["E37", "E29"]),
+    "E70": ("gem", ["E37", "E33"]), "E71": ("gem", ["E42", "E45"]), "E72": ("gem", ["E37", "E42", "E45", "E46"]),
+    "E73": ("gem", ["E45", "E46"]), "E74": ("gem", ["E27", "E46"]), "E75": ("gem", ["E37", "E45", "E29"]),
+    "E76": ("gem", ["E37", "E42", "E27", "E29"]),
     "E50": ("gem", ["E37", "E45"]), "E51": ("gem", ["E37", "E42", "E45"]),
     "E52": ("breedte", ["E37"]), "E53": ("gem", ["E37", "E46"]), "E54": ("gem", ["E42", "E46"]),
     "E55": ("gem", ["E37", "E40", "E46"]), "E56": ("rem", ["E37"]),
@@ -322,7 +327,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 67)):
+    if naam in tuple(f"E{i}" for i in range(27, 77)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
@@ -392,7 +397,7 @@ def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: da
     if ren_m <= 0:
         uit["oordeel"] = "geen oordeel (mandje had geen positief rendement)"
         return uit
-    nodig = 0.75 * ren_m
+    nodig = BEHOUD * ren_m
     uit["rustig"] = bool(ren_r >= nodig and val(wr) <= 0.75 * val(mandje))
     if snel and not uit["rustig"]:  # alleen voor de rekensom: eis 5 is niet nodig als de lat al niet gehaald wordt
         uit["geslaagd"], uit["oordeel"] = False, "gezakt"
