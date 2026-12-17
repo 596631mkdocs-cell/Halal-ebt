@@ -31,6 +31,53 @@ NAMEN = papier.NAMEN
 _NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
 
 
+def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
+    """Gewichten (4,) voor E27 tot en met E36. H (4, dagen) koersen, RR (4, dagen-1) dagrendementen, oud naar nieuw,
+    metalen in de volgorde van NAMEN (goud, zilver, platina, palladium)."""
+    mom = H[:, -22] / H[:, -252]  # 12-1 momentum
+    if naam == "E27":  # diversifier
+        c = np.corrcoef(RR[:, -252:])
+        gem = np.clip((c.sum(1) - 1) / 3, 0.05, None)
+        w = 1 / gem
+        return w / w.sum()
+    if naam == "E28":  # industrieel (platina, palladium) tegen monetair (goud, zilver)
+        r63 = H[:, -1] / H[:, -64] - 1
+        w = np.full(4, 0.15)
+        if r63[2:].mean() > r63[:2].mean():
+            w[2:] = 0.35
+        else:
+            w[:2] = 0.35
+        return w
+    if naam == "E29":
+        w = np.full(4, 0.2)
+        w[np.argmax(mom)] = 0.4
+        return w
+    if naam == "E30":
+        w = np.full(4, 0.25)
+        w[np.argmin(mom)] = 0.125
+        return w
+    if naam == "E31":
+        iv = 1 / RR[:, -126:].std(1)
+        return iv / iv.sum()
+    if naam == "E32":
+        niv = np.cumprod(1 + RR[:, -22:].mean(0))
+        return np.full(4, 0.25 if niv[-1] > 1 else 0.2)
+    if naam == "E33":
+        dicht = H[:, -252:][:, :].copy()
+        nabij = H[:, -1] / dicht.max(1)
+        w = np.full(4, 0.15)
+        w[np.argsort(-nabij)[:2]] = 0.35
+        return w
+    if naam == "E34":
+        onder = [H[i, -1] < H[i, -210:].mean() for i in (2, 3)]
+        return np.array([0.25, 0.25, 0.125, 0.125]) if all(onder) else np.full(4, 0.25)
+    if naam == "E35":
+        return np.array([0.125 if H[i, -1] < 0.9 * H[i, -63:].max() else 0.25 for i in range(4)])
+    # E36
+    boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+    return np.full(4, 0.25 if boven >= 3 else 0.125)
+
+
 def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     """Gewichten voor één beslismoment uit de dagkoersen tot dan (arrays per metaal, oud naar nieuw)."""
     if naam == "I1":  # 0,25 per metaal als het laatste slot boven het gemiddelde van de laatste 210 dagen ligt
@@ -187,6 +234,10 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
         else:  # E26: dip kopen op het mandje
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
+        return {n: float(w[i]) for i, n in enumerate(NAMEN)}
+    if naam in ("E27", "E28", "E29", "E30", "E31", "E32", "E33", "E34", "E35", "E36"):
+        H = np.array([hist[n][-253:] for n in NAMEN])
+        w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
