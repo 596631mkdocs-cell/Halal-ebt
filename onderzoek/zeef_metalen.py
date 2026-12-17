@@ -28,6 +28,7 @@ from halal_ebt import laders, papier  # noqa: E402
 
 KOSTEN, VERSIES, HOOGUIT = 0.002, 199, 9
 NAMEN = papier.NAMEN
+_NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
 
 
 def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
@@ -47,6 +48,36 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
                 h[-1] >= 0.85 * h[-252:].max(),               # niet diep onder de top
             ]
             uit[n] = 0.25 * sum(bool(x) for x in ja) / 5
+        return uit
+    if naam == "E2":  # noodrem: uit bij >25 procent onder de top van 252 dagen, terug boven het gemiddelde van 63 dagen
+        uit = {}
+        for n in NAMEN:
+            h = hist[n]
+            if h[-1] < 0.75 * h[-252:].max():
+                _NOOD[n] = True
+            elif _NOOD.get(n) and h[-1] > h[-63:].mean():
+                _NOOD[n] = False
+            uit[n] = 0.0 if _NOOD.get(n) else 0.25
+        return uit
+    if naam == "E3":  # schrap de zwakste op 12-1 momentum, de drie anderen 1/3
+        mom = {n: hist[n][-22] / hist[n][-253] for n in NAMEN}
+        zwak = min(NAMEN, key=lambda n: mom[n])
+        return {n: 0.0 if n == zwak else 1 / 3 for n in NAMEN}
+    if naam == "E4":  # marktbreedte: minstens 2 van 4 boven het 210-daags gemiddelde, anders de helft
+        boven = sum(hist[n][-1] > hist[n][-210:].mean() for n in NAMEN)
+        return {n: 0.25 if boven >= 2 else 0.125 for n in NAMEN}
+    if naam == "E5":  # omgekeerde beweeglijkheid, volledig belegd
+        iv = {n: 1 / (np.diff(hist[n][-253:]) / hist[n][-253:-1]).std() for n in NAMEN}
+        som = sum(iv.values())
+        return {n: iv[n] / som for n in NAMEN}
+    if naam == "E6":  # de vijf indicatoren van E1; 0,25 bij minstens 2 ja
+        uit = {}
+        for n in NAMEN:
+            h = hist[n]
+            r = np.diff(h) / h[:-1]
+            ja = [h[-1] > h[-210:].mean(), h[-22] / h[-253] - 1 > 0, h[-1] / h[-64] - 1 > 0,
+                  r[-63:].std() < r[-252:].std(), h[-1] >= 0.85 * h[-252:].max()]
+            uit[n] = 0.25 if sum(bool(x) for x in ja) >= 2 else 0.0
         return uit
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
@@ -87,6 +118,7 @@ def val(w: np.ndarray) -> float:
 def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: date, rng=None) -> dict:
     """De snelle zeef voor één regel. ``prijs`` (dagen, 4) in euro, oud naar nieuw, met voorgeschiedenis."""
     rng = rng or np.random.default_rng(0)
+    _NOOD.clear()
     idx = [i for i, d in enumerate(dagen) if begin <= d <= eind]
     eerste = idx[0]
     maanden = sorted({(dagen[i].year, dagen[i].month) for i in idx})

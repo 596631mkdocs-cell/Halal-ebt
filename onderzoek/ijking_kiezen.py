@@ -30,6 +30,7 @@ TERUGVAL = 0.75  # gekozen door Mohamed op 2026-12-10 voor een mandje (was 2/3)
 def gewichten(regel, rng, r_all):
     """(DEV_M, M) gewichten; maand j beslist met alleen de dagen vóór de maand."""
     uit = np.zeros((DEV_M, M))
+    uit_nood = np.zeros(M, bool)  # E2: metalen die door de noodrem uit staan
     for j in range(DEV_M):
         eind = (PRE_M + j) * DPM  # eerste dag van de maand in r_all
         if regel == "toeval":
@@ -48,6 +49,34 @@ def gewichten(regel, rng, r_all):
                       rr[-63:].std() < rr.std(),  # rustige beweeglijkheid
                       k[-1] >= 0.85 * k.max()]  # niet diep onder de top
                 uit[j, i] = 0.25 * sum(ja) / 5.0
+        elif regel == "E2":  # noodrem: uit bij meer dan 25 procent onder de top van 252 dagen, terug boven gemiddelde van 63 dagen
+            for i in range(M):
+                k = np.cumprod(1 + r_all[eind - 252 : eind, i])
+                if k[-1] < 0.75 * k.max():
+                    uit_nood[i] = True
+                elif uit_nood[i] and k[-1] > k[-63:].mean():
+                    uit_nood[i] = False
+                uit[j, i] = 0.0 if uit_nood[i] else 0.25
+        elif regel == "E3":  # schrap de zwakste op 12-1 momentum, de drie anderen 1/3
+            mom = np.array([np.prod(1 + r_all[eind - 252 : eind - 21, i]) for i in range(M)])
+            uit[j] = 1 / 3
+            uit[j, np.argmin(mom)] = 0.0
+        elif regel == "E4":  # marktbreedte: minstens 2 van 4 boven 210-daags gemiddelde, anders helft
+            boven = 0
+            for i in range(M):
+                k = np.cumprod(1 + r_all[eind - 210 : eind, i])
+                boven += k[-1] > k.mean()
+            uit[j] = 0.25 if boven >= 2 else 0.125
+        elif regel == "E5":  # omgekeerde beweeglijkheid, volledig belegd
+            iv = 1 / r_all[eind - 252 : eind].std(0)
+            uit[j] = iv / iv.sum()
+        elif regel == "E6":  # de vijf indicatoren van E1; 0,25 bij minstens 2 ja
+            for i in range(M):
+                k = np.cumprod(1 + r_all[eind - 252 : eind, i])
+                rr = r_all[eind - 252 : eind, i]
+                ja = [k[-1] > k[-210:].mean(), k[-22] / k[0] > 1.0, k[-1] / k[-64] > 1.0,
+                      rr[-63:].std() < rr.std(), k[-1] >= 0.85 * k.max()]
+                uit[j, i] = 0.25 if sum(ja) >= 2 else 0.0
         elif regel == "halloween":  # belegd van november tot en met april (de dev-periode begint in januari)
             uit[j] = 0.25 if (j % 12) in (0, 1, 2, 3, 10, 11) else 0.0
         elif regel == "trend10":  # per metaal 0,25 als het slot boven het gemiddelde van de laatste 210 dagen ligt
@@ -114,7 +143,7 @@ def main(arg):
         "trend Sharpe 0,3, stijgend": {"drift": 0.05, **onrust, "trend": 0.06},
     }
     for naam, geval in gevallen.items():
-        for regel in ("toeval", "beweeglijkheid", "momentum2", "trend10", "halloween", "ensemble"):
+        for regel in (sys.argv[2:] or ("toeval", "beweeglijkheid", "momentum2", "trend10", "halloween", "ensemble")):
             rng = np.random.default_rng(zlib.crc32((naam + regel).encode()))
             uit = [markt(regel, rng, geval) for _ in range(n)]
             beoordeeld = [u for u in uit if u is not None]
