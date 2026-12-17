@@ -101,6 +101,30 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
         goud = hist["goud"]  # E11: goud als voorloper
         rest = 0.25 if goud[-1] > goud[-210:].mean() else 0.125
         return {n: 0.25 if n == "goud" else rest for n in NAMEN}
+    if naam in ("E12", "E13", "E14", "E15", "E16"):
+        rr = np.array([np.diff(hist[n][-253:]) / hist[n][-253:-1] for n in NAMEN])  # (4, 252)
+        if naam == "E12":  # minimale variantie, long only
+            w = np.linalg.solve(np.cov(rr), np.ones(4))
+            w = np.clip(w, 0, None)
+            w = w / w.sum()
+        elif naam == "E13":  # rang op rustigheid
+            w = np.zeros(4)
+            for plek, i in enumerate(np.argsort(rr.std(1))):
+                w[i] = (0.4, 0.3, 0.2, 0.1)[plek]
+        elif naam == "E14":  # kantelen op momentum
+            mom = np.array([hist[n][-22] / hist[n][-253] for n in NAMEN])
+            w = np.full(4, 0.15)
+            w[np.argsort(-mom)[:2]] = 0.35
+        elif naam == "E15":  # schrap de diepst gezakte
+            afstand = np.array([hist[n][-1] / hist[n][-252:].max() for n in NAMEN])
+            w = np.full(4, 1 / 3)
+            w[np.argmin(afstand)] = 0.0
+        else:  # E16: E5 plus goud als voorloper
+            iv = 1 / rr.std(1)
+            w = iv / iv.sum()
+            if not hist["goud"][-1] > hist["goud"][-210:].mean():
+                w = w * np.array([1.0, 0.5, 0.5, 0.5])
+        return {n: float(w[i]) for i, n in enumerate(NAMEN)}
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
     return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()

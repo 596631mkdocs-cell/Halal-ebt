@@ -100,6 +100,29 @@ def gewichten(regel, rng, r_all):
                 uit[j] = 0.25
                 if not k[-1] > k[-210:].mean():
                     uit[j, 1:] = 0.125
+        elif regel in ("E12", "E13", "E14", "E15", "E16"):
+            rr = r_all[eind - 252 : eind]
+            if regel == "E12":
+                w = np.clip(np.linalg.solve(np.cov(rr.T), np.ones(M)), 0, None)
+                uit[j] = w / w.sum()
+            elif regel == "E13":
+                for plek, i in enumerate(np.argsort(rr.std(0))):
+                    uit[j, i] = (0.4, 0.3, 0.2, 0.1)[plek]
+            elif regel == "E14":
+                mom = np.prod(1 + rr[:-21], axis=0)
+                uit[j] = 0.15
+                uit[j, np.argsort(-mom)[:2]] = 0.35
+            elif regel == "E15":
+                k = np.cumprod(1 + rr, axis=0)
+                uit[j] = 1 / 3
+                uit[j, np.argmin(k[-1] / k.max(0))] = 0.0
+            else:
+                iv = 1 / rr.std(0)
+                w = iv / iv.sum()
+                k = np.cumprod(1 + rr[:, 0])
+                if not k[-1] > k[-210:].mean():
+                    w = w * np.array([1.0, 0.5, 0.5, 0.5])
+                uit[j] = w
         elif regel == "halloween":  # belegd van november tot en met april (de dev-periode begint in januari)
             uit[j] = 0.25 if (j % 12) in (0, 1, 2, 3, 10, 11) else 0.0
         elif regel == "trend10":  # per metaal 0,25 als het slot boven het gemiddelde van de laatste 210 dagen ligt
