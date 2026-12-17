@@ -36,6 +36,54 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     """Gewichten (4,) voor E27 tot en met E36. H (4, dagen) koersen, RR (4, dagen-1) dagrendementen, oud naar nieuw,
     metalen in de volgorde van NAMEN (goud, zilver, platina, palladium)."""
     mom = H[:, -22] / H[:, -252]  # 12-1 momentum
+    if naam in ("E37", "E38"):  # 1-maands omkering / 1-maands momentum: de twee zwakste resp. sterkste van de laatste 21 dagen
+        r21 = H[:, -1] / H[:, -22] - 1
+        w = np.full(4, 0.15)
+        w[np.argsort(r21 if naam == "E37" else -r21)[:2]] = 0.35
+        return w
+    if naam == "E39":  # scheefheid: de twee metalen met de hoogste scheefheid van de dagrendementen (252 dagen)
+        x = RR[:, -252:]
+        sk = ((x - x.mean(1, keepdims=True)) ** 3).mean(1) / x.std(1) ** 3
+        w = np.full(4, 0.15)
+        w[np.argsort(-sk)[:2]] = 0.35
+        return w
+    if naam == "E40":  # dikke staarten: het metaal met de hoogste kurtosis 0,1, de rest 0,3
+        x = RR[:, -252:]
+        ku = ((x - x.mean(1, keepdims=True)) ** 4).mean(1) / x.std(1) ** 4
+        w = np.full(4, 0.3)
+        w[np.argmax(ku)] = 0.1
+        return w
+    if naam == "E41":  # dicht bij het laagste slot van 252 dagen (binnen 10 procent): 0,125, anders 0,25
+        return np.array([0.125 if H[i, -1] < 1.1 * H[i, -252:].min() else 0.25 for i in range(4)])
+    if naam == "E42":  # smalste bandbreedte (hoogste slot gedeeld door laagste slot, 252 dagen): twee smalste 0,35
+        bw = H[:, -252:].max(1) / H[:, -252:].min(1)
+        w = np.full(4, 0.15)
+        w[np.argsort(bw)[:2]] = 0.35
+        return w
+    if naam == "E43":  # aandeel stijgende dagen over 252 dagen: de twee hoogste 0,35
+        aandeel = (RR[:, -252:] > 0).mean(1)
+        w = np.full(4, 0.15)
+        w[np.argsort(-aandeel)[:2]] = 0.35
+        return w
+    if naam == "E44":  # trendsterkte: t-waarde van de helling van de log-koers over 126 dagen boven 2: 0,25, anders 0,125
+        t = np.arange(126)
+        uit = []
+        for i in range(4):
+            y = np.log(H[i, -126:])
+            b = np.polyfit(t, y, 1)
+            res = y - np.polyval(b, t)
+            se = np.sqrt((res ** 2).sum() / 124 / ((t - t.mean()) ** 2).sum())
+            uit.append(0.25 if b[0] / se > 2 else 0.125)
+        return np.array(uit)
+    if naam == "E45":  # weinig gelijkloop met goud over 63 dagen (correlatie onder 0,5): gewicht 0,35, anders 0,15, daarna samen 1 genormeerd
+        c = np.corrcoef(RR[:, -63:])[0]
+        w = np.where(c < 0.5, 0.35, 0.15)
+        return w / w.sum()  # samen 1
+    if naam == "E46":  # omgekeerde bèta ten opzichte van de mandje-index (252 dagen), samen 1
+        m = RR[:, -252:].mean(0)
+        beta = np.array([np.cov(RR[i, -252:], m)[0, 1] / m.var(ddof=1) for i in range(4)])
+        w = 1 / np.clip(beta, 0.1, None)
+        return w / w.sum()
     if naam == "E27":  # diversifier
         c = np.corrcoef(RR[:, -252:])
         gem = np.clip((c.sum(1) - 1) / 3, 0.05, None)
@@ -236,7 +284,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in ("E27", "E28", "E29", "E30", "E31", "E32", "E33", "E34", "E35", "E36"):
+    if naam in tuple(f"E{i}" for i in range(27, 47)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
