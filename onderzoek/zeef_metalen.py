@@ -28,6 +28,7 @@ from halal_ebt import laders, papier  # noqa: E402
 
 KOSTEN, VERSIES, HOOGUIT = 0.002, 199, 9
 NAMEN = papier.NAMEN
+DAGELIJKS = {"D1": "E17", "D2": "E18", "D3": "E19", "D4": "E20", "D5": "E21"}  # dezelfde tekst, elke handelsdag
 _NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
 
 
@@ -275,7 +276,7 @@ def val(w: np.ndarray) -> float:
     return float((1 - w / np.maximum.accumulate(w)).max())
 
 
-def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: date, rng=None) -> dict:
+def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: date, rng=None, snel: bool = False) -> dict:
     """De snelle zeef voor één regel. ``prijs`` (dagen, 4) in euro, oud naar nieuw, met voorgeschiedenis."""
     rng = rng or np.random.default_rng(0)
     _NOOD.clear()
@@ -285,11 +286,15 @@ def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: da
     uitvoer = []
     for jr, mnd in maanden:
         uitvoer.append(next(i for i in idx if (dagen[i].year, dagen[i].month) == (jr, mnd)))
+    if regel in DAGELIJKS:  # dagelijks: elke handelsdag een beslissing
+        uitvoer = idx[:]
+    basis = DAGELIJKS.get(regel, regel)
     # beslissing met koersen tot en met de dag ervoor, uitvoering op de beslisdag zelf (slot): een dag vertraging
     w = np.zeros((len(uitvoer), 4))
     for k, u in enumerate(uitvoer):
         hist = {n: prijs[: u, j] for j, n in enumerate(NAMEN)}
-        w[k] = [gewichten_regel(regel, hist)[n] for n in NAMEN]
+        gw = gewichten_regel(basis, hist)
+        w[k] = [gw[n] for n in NAMEN]
     p = prijs[eerste : idx[-1] + 1]
     uit_rel = [u - eerste for u in uitvoer]
     wr = waarde_pad(p, uit_rel, w)
@@ -303,6 +308,9 @@ def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: da
         return uit
     nodig = 0.75 * ren_m
     uit["rustig"] = bool(ren_r >= nodig and val(wr) <= 0.75 * val(mandje))
+    if snel and not uit["rustig"]:  # alleen voor de rekensom: eis 5 is niet nodig als de lat al niet gehaald wordt
+        uit["geslaagd"], uit["oordeel"] = False, "gezakt"
+        return uit
     def score(wp):
         r_ = wp[-1] - 1
         return val(wp) / val(mandje) if r_ >= nodig else 5.0
