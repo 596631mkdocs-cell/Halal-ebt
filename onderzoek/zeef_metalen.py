@@ -28,12 +28,166 @@ from halal_ebt import laders, papier  # noqa: E402
 
 KOSTEN, VERSIES, HOOGUIT = 0.002, 199, 9
 NAMEN = papier.NAMEN
+_NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
 
 
 def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     """Gewichten voor één beslismoment uit de dagkoersen tot dan (arrays per metaal, oud naar nieuw)."""
     if naam == "I1":  # 0,25 per metaal als het laatste slot boven het gemiddelde van de laatste 210 dagen ligt
         return {n: 0.25 if hist[n][-1] > hist[n][-210:].mean() else 0.0 for n in NAMEN}
+    if naam == "E1":  # ensemble van vijf ja/nee-indicatoren per metaal; gewicht 0,25 x (aantal ja) / 5
+        uit = {}
+        for n in NAMEN:
+            h = hist[n]
+            r = np.diff(h) / h[:-1]
+            ja = [
+                h[-1] > h[-210:].mean(),                      # trend 210 dagen
+                h[-22] / h[-253] - 1 > 0,                     # 12-1 momentum (252 dagen min de laatste 21)
+                h[-1] / h[-64] - 1 > 0,                       # 63 dagen momentum
+                r[-63:].std() < r[-252:].std(),               # rustiger dan het jaar
+                h[-1] >= 0.85 * h[-252:].max(),               # niet diep onder de top
+            ]
+            uit[n] = 0.25 * sum(bool(x) for x in ja) / 5
+        return uit
+    if naam == "E2":  # noodrem: uit bij >25 procent onder de top van 252 dagen, terug boven het gemiddelde van 63 dagen
+        uit = {}
+        for n in NAMEN:
+            h = hist[n]
+            if h[-1] < 0.75 * h[-252:].max():
+                _NOOD[n] = True
+            elif _NOOD.get(n) and h[-1] > h[-63:].mean():
+                _NOOD[n] = False
+            uit[n] = 0.0 if _NOOD.get(n) else 0.25
+        return uit
+    if naam == "E3":  # schrap de zwakste op 12-1 momentum, de drie anderen 1/3
+        mom = {n: hist[n][-22] / hist[n][-253] for n in NAMEN}
+        zwak = min(NAMEN, key=lambda n: mom[n])
+        return {n: 0.0 if n == zwak else 1 / 3 for n in NAMEN}
+    if naam == "E4":  # marktbreedte: minstens 2 van 4 boven het 210-daags gemiddelde, anders de helft
+        boven = sum(hist[n][-1] > hist[n][-210:].mean() for n in NAMEN)
+        return {n: 0.25 if boven >= 2 else 0.125 for n in NAMEN}
+    if naam == "E5":  # omgekeerde beweeglijkheid, volledig belegd
+        iv = {n: 1 / (np.diff(hist[n][-253:]) / hist[n][-253:-1]).std() for n in NAMEN}
+        som = sum(iv.values())
+        return {n: iv[n] / som for n in NAMEN}
+    if naam == "E6":  # de vijf indicatoren van E1; 0,25 bij minstens 2 ja
+        uit = {}
+        for n in NAMEN:
+            h = hist[n]
+            r = np.diff(h) / h[:-1]
+            ja = [h[-1] > h[-210:].mean(), h[-22] / h[-253] - 1 > 0, h[-1] / h[-64] - 1 > 0,
+                  r[-63:].std() < r[-252:].std(), h[-1] >= 0.85 * h[-252:].max()]
+            uit[n] = 0.25 if sum(bool(x) for x in ja) >= 2 else 0.0
+        return uit
+    if naam in ("E7", "E8", "E9", "E10", "E11"):
+        rr = np.array([np.diff(hist[n]) / hist[n][:-1] for n in NAMEN])  # (4, dagen)
+        ri = rr.mean(0)  # mandje-index, elke dag herschikt
+        niv = np.cumprod(1 + ri)
+        if naam == "E7":  # rem op het hele mandje
+            if niv[-252:][-1] < 0.85 * niv[-252:].max():
+                _NOOD["E7"] = True
+            elif _NOOD.get("E7") and niv[-1] > niv[-63:].mean():
+                _NOOD["E7"] = False
+            return {n: 0.125 if _NOOD.get("E7") else 0.25 for n in NAMEN}
+        if naam == "E8":  # beweeglijkheidspiek
+            return {n: 0.125 if ri[-21:].std() > 1.5 * ri[-252:].std() else 0.25 for n in NAMEN}
+        if naam == "E9":  # mandje op doelrisico 15 procent per jaar
+            tot = min(1.0, 0.15 / (ri[-63:].std() * np.sqrt(252)))
+            return {n: tot / 4 for n in NAMEN}
+        if naam == "E10":  # gelijkloop
+            c = np.corrcoef(rr[:, -63:])
+            gem = (c.sum() - 4) / 12
+            return {n: 0.125 if gem > 0.6 else 0.25 for n in NAMEN}
+        goud = hist["goud"]  # E11: goud als voorloper
+        rest = 0.25 if goud[-1] > goud[-210:].mean() else 0.125
+        return {n: 0.25 if n == "goud" else rest for n in NAMEN}
+    if naam in ("E12", "E13", "E14", "E15", "E16"):
+        rr = np.array([np.diff(hist[n][-253:]) / hist[n][-253:-1] for n in NAMEN])  # (4, 252)
+        if naam == "E12":  # minimale variantie, long only
+            w = np.linalg.solve(np.cov(rr), np.ones(4))
+            w = np.clip(w, 0, None)
+            w = w / w.sum()
+        elif naam == "E13":  # rang op rustigheid
+            w = np.zeros(4)
+            for plek, i in enumerate(np.argsort(rr.std(1))):
+                w[i] = (0.4, 0.3, 0.2, 0.1)[plek]
+        elif naam == "E14":  # kantelen op momentum
+            mom = np.array([hist[n][-22] / hist[n][-253] for n in NAMEN])
+            w = np.full(4, 0.15)
+            w[np.argsort(-mom)[:2]] = 0.35
+        elif naam == "E15":  # schrap de diepst gezakte
+            afstand = np.array([hist[n][-1] / hist[n][-252:].max() for n in NAMEN])
+            w = np.full(4, 1 / 3)
+            w[np.argmin(afstand)] = 0.0
+        else:  # E16: E5 plus goud als voorloper
+            iv = 1 / rr.std(1)
+            w = iv / iv.sum()
+            if not hist["goud"][-1] > hist["goud"][-210:].mean():
+                w = w * np.array([1.0, 0.5, 0.5, 0.5])
+        return {n: float(w[i]) for i, n in enumerate(NAMEN)}
+    if naam in ("E17", "E18", "E19", "E20", "E21"):
+        uit = {}
+        for n in NAMEN:
+            h = hist[n]
+            if naam == "E17":  # RSI 14 dagen boven 50
+                d = np.diff(h[-15:])
+                op, neer = np.clip(d, 0, None).mean(), np.clip(-d, 0, None).mean()
+                binnen = (100 * op / (op + neer) if op + neer > 0 else 50.0) > 50
+            elif naam == "E18":  # MACD boven signaallijn
+                x = h[-250:]
+                e12, e26, macd = x[0], x[0], []
+                for v in x:
+                    e12 += (v - e12) * 2 / 13
+                    e26 += (v - e26) * 2 / 27
+                    macd.append(e12 - e26)
+                sig = macd[0]
+                for m in macd:
+                    sig += (m - sig) * 2 / 10
+                binnen = macd[-1] > sig
+            elif naam == "E19":  # Bollinger: slot minstens gemiddelde min 1 standaardafwijking (20 sloten)
+                c = h[-20:]
+                binnen = h[-1] >= c.mean() - c.std()
+            elif naam == "E20":  # stochastiek op sloten, 14 dagen
+                c = h[-14:]
+                binnen = (h[-1] - c.min()) / (c.max() - c.min()) > 0.2 if c.max() > c.min() else True
+            else:  # E21: kanaaldoorbraak 100 dagen in, 50 dagen uit, daartussen blijft de stand
+                sleutel = "E21" + n
+                stand = _NOOD.get(sleutel, True)
+                if h[-1] > h[-101:-1].max():
+                    stand = True
+                elif h[-1] < h[-51:-1].min():
+                    stand = False
+                _NOOD[sleutel] = stand
+                binnen = stand
+            uit[n] = 0.25 if binnen else 0.125
+        return uit
+    if naam in ("E22", "E23", "E24", "E25", "E26"):
+        h = np.array([hist[n][-253:] for n in NAMEN])  # (4, 253)
+        rr = np.diff(h, axis=1) / h[:, :-1]
+        if naam == "E22":  # relatieve waarde: goedkoop ten opzichte van de rest krijgt meer
+            lg = np.log(h[:, 1:])
+            w = np.zeros(4)
+            for i in range(4):
+                x = lg[i] - np.delete(lg, i, axis=0).mean(0)
+                z = np.clip((x[-1] - x.mean()) / x.std(), -1, 1)
+                w[i] = 1 - 0.5 * z
+            w = w / w.sum()
+        elif naam == "E23":  # omgekeerd momentum
+            mom = h[:, -22] / h[:, 0]
+            w = np.full(4, 0.15)
+            w[np.argsort(mom)[:2]] = 0.35
+        elif naam == "E24":  # consistentie: minstens 7 van de laatste 12 blokken van 21 dagen gestegen
+            w = np.zeros(4)
+            for i in range(4):
+                stijgend = sum(h[i, -1 - 21 * b] > h[i, -1 - 21 * (b + 1)] for b in range(12))
+                w[i] = 0.25 if stijgend >= 7 else 0.125
+        elif naam == "E25":  # staartrisico: het metaal met de slechtste dag krijgt 0,1, de rest 0,3
+            w = np.full(4, 0.3)
+            w[np.argmin(rr.min(axis=1))] = 0.1
+        else:  # E26: dip kopen op het mandje
+            niv = np.cumprod(1 + rr.mean(0))
+            w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
+        return {n: float(w[i]) for i, n in enumerate(NAMEN)}
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
     return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()
@@ -73,6 +227,7 @@ def val(w: np.ndarray) -> float:
 def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: date, rng=None) -> dict:
     """De snelle zeef voor één regel. ``prijs`` (dagen, 4) in euro, oud naar nieuw, met voorgeschiedenis."""
     rng = rng or np.random.default_rng(0)
+    _NOOD.clear()
     idx = [i for i, d in enumerate(dagen) if begin <= d <= eind]
     eerste = idx[0]
     maanden = sorted({(dagen[i].year, dagen[i].month) for i in idx})
