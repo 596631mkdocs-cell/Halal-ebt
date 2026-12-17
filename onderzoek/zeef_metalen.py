@@ -31,11 +31,31 @@ NAMEN = papier.NAMEN
 DAGELIJKS = {"D1": "E17", "D2": "E18", "D3": "E19", "D4": "E20", "D5": "E21", "D6": "E36", "D7": "E33", "D8": "E11", "D9": "E26", "D10": "E16"}  # dezelfde tekst, elke handelsdag
 _NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
 
+COMBI = {  # naam: (soort, onderdelen)
+    "E47": ("vol", ["E37"]), "E48": ("vol", ["E42"]), "E49": ("vol", ["E45"]),
+    "E50": ("gem", ["E37", "E45"]), "E51": ("gem", ["E37", "E42", "E45"]),
+    "E52": ("breedte", ["E37"]), "E53": ("gem", ["E37", "E46"]), "E54": ("gem", ["E42", "E46"]),
+    "E55": ("gem", ["E37", "E40", "E46"]), "E56": ("rem", ["E37"]),
+}
+
 
 def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     """Gewichten (4,) voor E27 tot en met E36. H (4, dagen) koersen, RR (4, dagen-1) dagrendementen, oud naar nieuw,
     metalen in de volgorde van NAMEN (goud, zilver, platina, palladium)."""
     mom = H[:, -22] / H[:, -252]  # 12-1 momentum
+    if naam in COMBI:  # combinaties van eerdere regels (E47 tot en met E56)
+        soort, delen = COMBI[naam]
+        ws = [nieuw_w(d, H, RR) for d in delen]
+        if soort == "vol":  # eerste regel maal omgekeerde beweeglijkheid (252 dagen), samen 1
+            w = ws[0] / RR[:, -252:].std(1)
+            return w / w.sum()
+        if soort == "gem":  # gemiddelde van de gewichten
+            return np.mean(ws, axis=0)
+        if soort == "breedte":  # halveren als minder dan 3 van de 4 metalen boven hun gemiddelde van 63 dagen staan
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return ws[0] * (1.0 if boven >= 3 else 0.5)
+        niv = np.cumprod(1 + RR[:, -252:].mean(0))  # "rem": halveren als de mandje-index >15 procent onder zijn top van 252 dagen staat
+        return ws[0] * (0.5 if niv[-1] < 0.85 * niv.max() else 1.0)
     if naam in ("E37", "E38"):  # 1-maands omkering / 1-maands momentum: de twee zwakste resp. sterkste van de laatste 21 dagen
         r21 = H[:, -1] / H[:, -22] - 1
         w = np.full(4, 0.15)
@@ -284,7 +304,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 47)):
+    if naam in tuple(f"E{i}" for i in range(27, 57)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
