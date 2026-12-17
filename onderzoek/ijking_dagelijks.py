@@ -42,7 +42,7 @@ def main(arg):
     n = int(arg[0]) if arg else 30
     with ProcessPoolExecutor(4) as pool:
         for naam in GEVALLEN:
-            for regel in zm.DAGELIJKS:
+            for regel in (arg[1:] or [r for r in zm.DAGELIJKS if r in ("D1", "D2", "D3", "D4", "D5")]):
                 taken = [(naam, regel, zlib.crc32(f"{naam}{regel}{i}".encode())) for i in range(n)]
                 uit = [u for u in pool.map(een, taken) if u is not None]
                 if not uit:

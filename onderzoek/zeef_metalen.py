@@ -28,7 +28,7 @@ from halal_ebt import laders, papier  # noqa: E402
 
 KOSTEN, VERSIES, HOOGUIT = 0.002, 199, 9
 NAMEN = papier.NAMEN
-DAGELIJKS = {"D1": "E17", "D2": "E18", "D3": "E19", "D4": "E20", "D5": "E21"}  # dezelfde tekst, elke handelsdag
+DAGELIJKS = {"D1": "E17", "D2": "E18", "D3": "E19", "D4": "E20", "D5": "E21", "D6": "E36", "D7": "E33", "D8": "E11", "D9": "E26", "D10": "E16"}  # dezelfde tekst, elke handelsdag
 _NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
 
 
