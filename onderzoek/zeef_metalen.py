@@ -34,6 +34,20 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     """Gewichten voor één beslismoment uit de dagkoersen tot dan (arrays per metaal, oud naar nieuw)."""
     if naam == "I1":  # 0,25 per metaal als het laatste slot boven het gemiddelde van de laatste 210 dagen ligt
         return {n: 0.25 if hist[n][-1] > hist[n][-210:].mean() else 0.0 for n in NAMEN}
+    if naam == "E1":  # ensemble van vijf ja/nee-indicatoren per metaal; gewicht 0,25 x (aantal ja) / 5
+        uit = {}
+        for n in NAMEN:
+            h = hist[n]
+            r = np.diff(h) / h[:-1]
+            ja = [
+                h[-1] > h[-210:].mean(),                      # trend 210 dagen
+                h[-22] / h[-253] - 1 > 0,                     # 12-1 momentum (252 dagen min de laatste 21)
+                h[-1] / h[-64] - 1 > 0,                       # 63 dagen momentum
+                r[-63:].std() < r[-252:].std(),               # rustiger dan het jaar
+                h[-1] >= 0.85 * h[-252:].max(),               # niet diep onder de top
+            ]
+            uit[n] = 0.25 * sum(bool(x) for x in ja) / 5
+        return uit
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
     return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()
