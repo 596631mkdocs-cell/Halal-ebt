@@ -79,6 +79,28 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
                   r[-63:].std() < r[-252:].std(), h[-1] >= 0.85 * h[-252:].max()]
             uit[n] = 0.25 if sum(bool(x) for x in ja) >= 2 else 0.0
         return uit
+    if naam in ("E7", "E8", "E9", "E10", "E11"):
+        rr = np.array([np.diff(hist[n]) / hist[n][:-1] for n in NAMEN])  # (4, dagen)
+        ri = rr.mean(0)  # mandje-index, elke dag herschikt
+        niv = np.cumprod(1 + ri)
+        if naam == "E7":  # rem op het hele mandje
+            if niv[-252:][-1] < 0.85 * niv[-252:].max():
+                _NOOD["E7"] = True
+            elif _NOOD.get("E7") and niv[-1] > niv[-63:].mean():
+                _NOOD["E7"] = False
+            return {n: 0.125 if _NOOD.get("E7") else 0.25 for n in NAMEN}
+        if naam == "E8":  # beweeglijkheidspiek
+            return {n: 0.125 if ri[-21:].std() > 1.5 * ri[-252:].std() else 0.25 for n in NAMEN}
+        if naam == "E9":  # mandje op doelrisico 15 procent per jaar
+            tot = min(1.0, 0.15 / (ri[-63:].std() * np.sqrt(252)))
+            return {n: tot / 4 for n in NAMEN}
+        if naam == "E10":  # gelijkloop
+            c = np.corrcoef(rr[:, -63:])
+            gem = (c.sum() - 4) / 12
+            return {n: 0.125 if gem > 0.6 else 0.25 for n in NAMEN}
+        goud = hist["goud"]  # E11: goud als voorloper
+        rest = 0.25 if goud[-1] > goud[-210:].mean() else 0.125
+        return {n: 0.25 if n == "goud" else rest for n in NAMEN}
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
     return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()

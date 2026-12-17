@@ -31,6 +31,7 @@ def gewichten(regel, rng, r_all):
     """(DEV_M, M) gewichten; maand j beslist met alleen de dagen vóór de maand."""
     uit = np.zeros((DEV_M, M))
     uit_nood = np.zeros(M, bool)  # E2: metalen die door de noodrem uit staan
+    rem7 = False  # E7: rem op het mandje
     for j in range(DEV_M):
         eind = (PRE_M + j) * DPM  # eerste dag van de maand in r_all
         if regel == "toeval":
@@ -77,6 +78,28 @@ def gewichten(regel, rng, r_all):
                 ja = [k[-1] > k[-210:].mean(), k[-22] / k[0] > 1.0, k[-1] / k[-64] > 1.0,
                       rr[-63:].std() < rr.std(), k[-1] >= 0.85 * k.max()]
                 uit[j, i] = 0.25 if sum(ja) >= 2 else 0.0
+        elif regel in ("E7", "E8", "E9", "E10", "E11"):
+            rr = r_all[eind - 252 : eind]
+            ri = rr.mean(1)
+            niv = np.cumprod(1 + ri)
+            if regel == "E7":
+                if niv[-1] < 0.85 * niv.max():
+                    rem7 = True
+                elif rem7 and niv[-1] > niv[-63:].mean():
+                    rem7 = False
+                uit[j] = 0.125 if rem7 else 0.25
+            elif regel == "E8":
+                uit[j] = 0.125 if ri[-21:].std() > 1.5 * ri.std() else 0.25
+            elif regel == "E9":
+                uit[j] = min(1.0, 0.15 / (ri[-63:].std() * np.sqrt(252))) / 4
+            elif regel == "E10":
+                c = np.corrcoef(rr[-63:].T)
+                uit[j] = 0.125 if (c.sum() - M) / (M * (M - 1)) > 0.6 else 0.25
+            else:
+                k = np.cumprod(1 + rr[:, 0])  # kolom 0 speelt goud
+                uit[j] = 0.25
+                if not k[-1] > k[-210:].mean():
+                    uit[j, 1:] = 0.125
         elif regel == "halloween":  # belegd van november tot en met april (de dev-periode begint in januari)
             uit[j] = 0.25 if (j % 12) in (0, 1, 2, 3, 10, 11) else 0.0
         elif regel == "trend10":  # per metaal 0,25 als het slot boven het gemiddelde van de laatste 210 dagen ligt
