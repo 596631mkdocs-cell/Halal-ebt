@@ -32,6 +32,7 @@ def gewichten(regel, rng, r_all):
     uit = np.zeros((DEV_M, M))
     uit_nood = np.zeros(M, bool)  # E2: metalen die door de noodrem uit staan
     rem7 = False  # E7: rem op het mandje
+    donchian = np.ones(M, bool)  # E21: stand per metaal
     for j in range(DEV_M):
         eind = (PRE_M + j) * DPM  # eerste dag van de maand in r_all
         if regel == "toeval":
@@ -123,6 +124,37 @@ def gewichten(regel, rng, r_all):
                 if not k[-1] > k[-210:].mean():
                     w = w * np.array([1.0, 0.5, 0.5, 0.5])
                 uit[j] = w
+        elif regel in ("E17", "E18", "E19", "E20", "E21"):
+            for i in range(M):
+                k = np.cumprod(1 + r_all[eind - 250 : eind, i])
+                if regel == "E17":
+                    d = np.diff(k[-15:])
+                    op, neer = np.clip(d, 0, None).mean(), np.clip(-d, 0, None).mean()
+                    binnen = (100 * op / (op + neer) if op + neer > 0 else 50.0) > 50
+                elif regel == "E18":
+                    e12 = e26 = k[0]
+                    macd = []
+                    for v in k:
+                        e12 += (v - e12) * 2 / 13
+                        e26 += (v - e26) * 2 / 27
+                        macd.append(e12 - e26)
+                    sig = macd[0]
+                    for m in macd:
+                        sig += (m - sig) * 2 / 10
+                    binnen = macd[-1] > sig
+                elif regel == "E19":
+                    c = k[-20:]
+                    binnen = k[-1] >= c.mean() - c.std()
+                elif regel == "E20":
+                    c = k[-14:]
+                    binnen = (k[-1] - c.min()) / (c.max() - c.min()) > 0.2
+                else:
+                    if k[-1] > k[-101:-1].max():
+                        donchian[i] = True
+                    elif k[-1] < k[-51:-1].min():
+                        donchian[i] = False
+                    binnen = donchian[i]
+                uit[j, i] = 0.25 if binnen else 0.125
         elif regel == "halloween":  # belegd van november tot en met april (de dev-periode begint in januari)
             uit[j] = 0.25 if (j % 12) in (0, 1, 2, 3, 10, 11) else 0.0
         elif regel == "trend10":  # per metaal 0,25 als het slot boven het gemiddelde van de laatste 210 dagen ligt

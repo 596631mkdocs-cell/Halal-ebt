@@ -125,6 +125,42 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             if not hist["goud"][-1] > hist["goud"][-210:].mean():
                 w = w * np.array([1.0, 0.5, 0.5, 0.5])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
+    if naam in ("E17", "E18", "E19", "E20", "E21"):
+        uit = {}
+        for n in NAMEN:
+            h = hist[n]
+            if naam == "E17":  # RSI 14 dagen boven 50
+                d = np.diff(h[-15:])
+                op, neer = np.clip(d, 0, None).mean(), np.clip(-d, 0, None).mean()
+                binnen = (100 * op / (op + neer) if op + neer > 0 else 50.0) > 50
+            elif naam == "E18":  # MACD boven signaallijn
+                x = h[-250:]
+                e12, e26, macd = x[0], x[0], []
+                for v in x:
+                    e12 += (v - e12) * 2 / 13
+                    e26 += (v - e26) * 2 / 27
+                    macd.append(e12 - e26)
+                sig = macd[0]
+                for m in macd:
+                    sig += (m - sig) * 2 / 10
+                binnen = macd[-1] > sig
+            elif naam == "E19":  # Bollinger: slot minstens gemiddelde min 1 standaardafwijking (20 sloten)
+                c = h[-20:]
+                binnen = h[-1] >= c.mean() - c.std()
+            elif naam == "E20":  # stochastiek op sloten, 14 dagen
+                c = h[-14:]
+                binnen = (h[-1] - c.min()) / (c.max() - c.min()) > 0.2 if c.max() > c.min() else True
+            else:  # E21: kanaaldoorbraak 100 dagen in, 50 dagen uit, daartussen blijft de stand
+                sleutel = "E21" + n
+                stand = _NOOD.get(sleutel, True)
+                if h[-1] > h[-101:-1].max():
+                    stand = True
+                elif h[-1] < h[-51:-1].min():
+                    stand = False
+                _NOOD[sleutel] = stand
+                binnen = stand
+            uit[n] = 0.25 if binnen else 0.125
+        return uit
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
     return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()
