@@ -155,6 +155,32 @@ def gewichten(regel, rng, r_all):
                         donchian[i] = False
                     binnen = donchian[i]
                 uit[j, i] = 0.25 if binnen else 0.125
+        elif regel in ("E22", "E23", "E24", "E25", "E26"):
+            rr = r_all[eind - 252 : eind]
+            h = np.cumprod(1 + rr, axis=0)  # (252, 4)
+            if regel == "E22":
+                lg = np.log(h)
+                w = np.zeros(M)
+                for i in range(M):
+                    x = lg[:, i] - np.delete(lg, i, axis=1).mean(1)
+                    z = np.clip((x[-1] - x.mean()) / x.std(), -1, 1)
+                    w[i] = 1 - 0.5 * z
+                uit[j] = w / w.sum()
+            elif regel == "E23":
+                mom = h[-22] / h[0]
+                uit[j] = 0.15
+                uit[j, np.argsort(mom)[:2]] = 0.35
+            elif regel == "E24":
+                for i in range(M):
+                    st = sum(h[-1 - 21 * b, i] > h[-1 - 21 * (b + 1), i] for b in range(11))
+                    st += h[-1 - 21 * 11, i] > h[0, i]
+                    uit[j, i] = 0.25 if st >= 7 else 0.125
+            elif regel == "E25":
+                uit[j] = 0.3
+                uit[j, np.argmin(rr.min(axis=0))] = 0.1
+            else:
+                niv = np.cumprod(1 + rr.mean(1))
+                uit[j] = 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2
         elif regel == "halloween":  # belegd van november tot en met april (de dev-periode begint in januari)
             uit[j] = 0.25 if (j % 12) in (0, 1, 2, 3, 10, 11) else 0.0
         elif regel == "trend10":  # per metaal 0,25 als het slot boven het gemiddelde van de laatste 210 dagen ligt

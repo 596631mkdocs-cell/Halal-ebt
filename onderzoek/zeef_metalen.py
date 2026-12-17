@@ -161,6 +161,33 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
                 binnen = stand
             uit[n] = 0.25 if binnen else 0.125
         return uit
+    if naam in ("E22", "E23", "E24", "E25", "E26"):
+        h = np.array([hist[n][-253:] for n in NAMEN])  # (4, 253)
+        rr = np.diff(h, axis=1) / h[:, :-1]
+        if naam == "E22":  # relatieve waarde: goedkoop ten opzichte van de rest krijgt meer
+            lg = np.log(h[:, 1:])
+            w = np.zeros(4)
+            for i in range(4):
+                x = lg[i] - np.delete(lg, i, axis=0).mean(0)
+                z = np.clip((x[-1] - x.mean()) / x.std(), -1, 1)
+                w[i] = 1 - 0.5 * z
+            w = w / w.sum()
+        elif naam == "E23":  # omgekeerd momentum
+            mom = h[:, -22] / h[:, 0]
+            w = np.full(4, 0.15)
+            w[np.argsort(mom)[:2]] = 0.35
+        elif naam == "E24":  # consistentie: minstens 7 van de laatste 12 blokken van 21 dagen gestegen
+            w = np.zeros(4)
+            for i in range(4):
+                stijgend = sum(h[i, -1 - 21 * b] > h[i, -1 - 21 * (b + 1)] for b in range(12))
+                w[i] = 0.25 if stijgend >= 7 else 0.125
+        elif naam == "E25":  # staartrisico: het metaal met de slechtste dag krijgt 0,1, de rest 0,3
+            w = np.full(4, 0.3)
+            w[np.argmin(rr.min(axis=1))] = 0.1
+        else:  # E26: dip kopen op het mandje
+            niv = np.cumprod(1 + rr.mean(0))
+            w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
+        return {n: float(w[i]) for i, n in enumerate(NAMEN)}
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
     return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()
