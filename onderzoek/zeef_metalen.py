@@ -61,6 +61,45 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     """Gewichten (4,) voor E27 tot en met E36. H (4, dagen) koersen, RR (4, dagen-1) dagrendementen, oud naar nieuw,
     metalen in de volgorde van NAMEN (goud, zilver, platina, palladium)."""
     mom = H[:, -22] / H[:, -252]  # 12-1 momentum
+    if naam in ("E87", "E88", "E89", "E90", "E91", "E92", "E93", "E94", "E95", "E96"):
+        r21 = H[:, -1] / H[:, -22] - 1
+        hoog, laag = 0.35, 0.15
+        w = np.full(4, laag)
+        if naam == "E87":  # achterblijvers: de twee metalen die het meest achterblijven bij goud over 63 dagen
+            r63 = H[:, -1] / H[:, -64] - 1
+            ach = r63[0] - r63
+            ach[0] = -np.inf
+            w[np.argsort(-ach)[:2]] = hoog
+        elif naam == "E88":  # omkering gecorrigeerd voor beweeglijkheid: koersverandering 21 dagen gedeeld door standaardafwijking 63 dagen
+            z = r21 / RR[:, -63:].std(1)
+            w[np.argsort(z)[:2]] = hoog
+        elif naam == "E89":  # omkering op de val vanaf het hoogste slot van de laatste 21 dagen
+            val = H[:, -1] / H[:, -21:].max(1) - 1
+            w[np.argsort(val)[:2]] = hoog
+        elif naam == "E90":  # rang op omkering plus rang op 12-1 momentum, de twee beste samen
+            rang_om = np.argsort(np.argsort(r21))  # laagste verandering krijgt rang 0
+            rang_mo = np.argsort(np.argsort(-mom))  # hoogste momentum krijgt rang 0
+            w[np.argsort(rang_om + rang_mo, kind="stable")[:2]] = hoog
+        elif naam == "E91":  # negatieve autocorrelatie (dagrendementen, 252 dagen, vertraging 1): de twee laagste
+            x = RR[:, -252:]
+            ac = np.array([np.corrcoef(x[i, 1:], x[i, :-1])[0, 1] for i in range(4)])
+            w[np.argsort(ac)[:2]] = hoog
+        elif naam == "E92":  # omkering gecorrigeerd voor de markt: koersverandering 21 dagen min mandje-index over 21 dagen
+            m = np.cumprod(1 + RR[:, -21:].mean(0))[-1] - 1
+            w[np.argsort(r21 - m)[:2]] = hoog
+        elif naam == "E93":  # omkering over 5 dagen
+            w[np.argsort(H[:, -1] / H[:, -6] - 1)[:2]] = hoog
+        elif naam == "E94":  # omkering over 63 dagen
+            w[np.argsort(H[:, -1] / H[:, -64] - 1)[:2]] = hoog
+        elif naam == "E95":  # omkering alleen als de spreiding tussen de vier 21-daagse veranderingen boven 2 procent ligt, anders gelijk gewicht
+            if r21.std() > 0.02:
+                w[np.argsort(r21)[:2]] = hoog
+            else:
+                w = np.full(4, 0.25)
+        else:  # E96: omkering maal omgekeerde beweeglijkheid
+            w[np.argsort(r21)[:2]] = hoog
+            w = w / RR[:, -126:].std(1)
+        return w / w.sum()
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -339,7 +378,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 87)):
+    if naam in tuple(f"E{i}" for i in range(27, 97)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
