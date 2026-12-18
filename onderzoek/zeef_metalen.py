@@ -38,6 +38,11 @@ COMBI = {  # naam: (soort, onderdelen)
     "E70": ("gem", ["E37", "E33"]), "E71": ("gem", ["E42", "E45"]), "E72": ("gem", ["E37", "E42", "E45", "E46"]),
     "E73": ("gem", ["E45", "E46"]), "E74": ("gem", ["E27", "E46"]), "E75": ("gem", ["E37", "E45", "E29"]),
     "E76": ("gem", ["E37", "E42", "E27", "E29"]),
+    "E77": ("gembreedte", ["E37", "E33"], 3, 0.75), "E78": ("gembreedte", ["E37", "E42", "E45", "E46"], 3, 0.75),
+    "E79": ("gembreedte", ["E42", "E45"], 3, 0.75), "E80": ("gembreedte", ["E37", "E27"], 3, 0.75),
+    "E81": ("gembreedte", ["E37", "E42"], 3, 0.75), "E82": ("gembreedte", ["E37", "E33"], 2, 0.5),
+    "E83": ("gembreedte", ["E37", "E42", "E45", "E46"], 2, 0.5), "E84": ("gembreedte", ["E42", "E45"], 2, 0.5),
+    "E85": ("gemrem", ["E37", "E33"], 0.15, 0.75), "E86": ("gemrem", ["E37", "E42", "E45", "E46"], 0.15, 0.75),
     "E50": ("gem", ["E37", "E45"]), "E51": ("gem", ["E37", "E42", "E45"]),
     "E52": ("breedte", ["E37"]), "E53": ("gem", ["E37", "E46"]), "E54": ("gem", ["E42", "E46"]),
     "E55": ("gem", ["E37", "E40", "E46"]), "E56": ("rem", ["E37"]),
@@ -67,11 +72,18 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         boven = sum(H[i, -1] > H[i, -ma:].mean() for i in range(4))
         return w * (1.0 if boven >= minimaal else factor)
     if naam in COMBI:  # combinaties van eerdere regels (E47 tot en met E56)
-        soort, delen = COMBI[naam]
+        soort, delen = COMBI[naam][0], COMBI[naam][1]
+        extra = COMBI[naam][2:]
         ws = [nieuw_w(d, H, RR) for d in delen]
         if soort == "vol":  # eerste regel maal omgekeerde beweeglijkheid (252 dagen), samen 1
             w = ws[0] / RR[:, -252:].std(1)
             return w / w.sum()
+        if soort == "gembreedte":  # gemiddelde, daarna vermenigvuldigd met de factor als minder dan het minimum aantal metalen boven het 63-daags gemiddelde staat
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return np.mean(ws, axis=0) * (1.0 if boven >= extra[0] else extra[1])
+        if soort == "gemrem":  # gemiddelde, daarna vermenigvuldigd met de factor als de mandje-index meer dan de drempel onder zijn top van 252 dagen staat
+            niv = np.cumprod(1 + RR[:, -252:].mean(0))
+            return np.mean(ws, axis=0) * (extra[1] if niv[-1] < (1 - extra[0]) * niv.max() else 1.0)
         if soort == "gem":  # gemiddelde van de gewichten
             return np.mean(ws, axis=0)
         if soort == "breedte":  # halveren als minder dan 3 van de 4 metalen boven hun gemiddelde van 63 dagen staan
@@ -327,7 +339,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 77)):
+    if naam in tuple(f"E{i}" for i in range(27, 87)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
