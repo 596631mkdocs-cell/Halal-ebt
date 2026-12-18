@@ -108,6 +108,36 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             w[np.argsort(r21)[:2]] = hoog
             w = w / RR[:, -126:].std(1)
         return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(107, 117)):  # ronde E107 tot en met E116: risicofamilie (beweeglijkheid, val), geen omkering
+        vol = lambda d: RR[:, -d:].std(1)
+        niv = lambda d: np.cumprod(1 + RR[:, -d:].mean(0))
+        if naam == "E107":  # omgekeerde beweeglijkheid 63 dagen, samen 1
+            w = 1 / vol(63)
+        elif naam == "E108":  # idem 126 dagen
+            w = 1 / vol(126)
+        elif naam in ("E109", "E110"):  # doelbeweeglijkheid op het mandje (63 dagen), 15 resp. 10 procent per jaar, nooit meer dan 1
+            doel = 0.15 if naam == "E109" else 0.10
+            m = RR[:, -63:].mean(0).std() * np.sqrt(252)
+            return np.full(4, 0.25) * min(1.0, doel / m)
+        elif naam == "E111":  # de twee metalen met de laagste beweeglijkheid (63 dagen) 0,35, de twee andere 0,15
+            w = np.full(4, 0.15)
+            w[np.argsort(vol(63))[:2]] = 0.35
+        elif naam in ("E112", "E113"):  # val vanaf het hoogste slot van 252 dagen: diepste twee (E112) resp. minst diepe twee (E113) 0,35
+            val = H[:, -1] / H[:, -252:].max(1) - 1
+            w = np.full(4, 0.15)
+            w[np.argsort(val if naam == "E112" else -val)[:2]] = 0.35
+        elif naam == "E114":  # gelijk gewicht; staat het mandje meer dan 12 procent onder zijn top van 126 dagen, dan de helft
+            n = niv(126)
+            return np.full(4, 0.25) * (0.5 if n[-1] < 0.88 * n.max() else 1.0)
+        elif naam == "E115":  # de twee metalen met de kleinste zwaarste dagdaling in 126 dagen 0,35, de twee andere 0,15
+            w = np.full(4, 0.15)
+            w[np.argsort(-RR[:, -126:].min(1))[:2]] = 0.35
+        else:  # E116: omgekeerde beweeglijkheid (63 dagen) maal gelijk gewicht-rem: helft als de beweeglijkheid van het mandje boven zijn 252-daags mediaan ligt
+            w = 1 / vol(63)
+            w = w / w.sum()
+            m = np.array([RR[:, i - 21:i].mean(0).std() for i in range(21, RR.shape[1] + 1)])
+            return w * (0.5 if m[-1] > np.median(m) else 1.0)
+        return w / w.sum()
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -386,7 +416,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 107)):
+    if naam in tuple(f"E{i}" for i in range(27, 117)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
