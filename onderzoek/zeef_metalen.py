@@ -321,6 +321,36 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         # E206: de twee metalen met het kleinste verschil tussen laagste en hoogste maandrendement (6 maanden van 21 dagen) 0,35
         m = np.array([[H[i, -1 - 21 * b] / H[i, -22 - 21 * b] - 1 for b in range(6)] for i in range(4)])
         return kant(np.argsort(m.max(1) - m.min(1))[:2]) / 1.0
+    if naam in tuple(f"E{i}" for i in range(207, 217)):  # ronde E207 tot en met E216: E150 met sterkere kanteling (hoog/laag) en remmen
+        def kanteling(hoog, laag, n=126):
+            niv = H[:, -n:] / np.maximum.accumulate(H[:, -n:], axis=1)
+            w = np.full(4, laag)
+            w[np.argsort(-niv.min(1))[:2]] = hoog
+            return w
+        def trap(w, n, ondergrens):
+            boven = sum(H[i, -1] > H[i, -n:].mean() for i in range(4))
+            return w * (ondergrens + (1 - ondergrens) * boven / 4)
+        boven3 = sum(H[i, -1] > H[i, -63:].mean() for i in range(4)) >= 3
+        if naam == "E207":
+            return kanteling(0.45, 0.05)
+        if naam == "E208":
+            return kanteling(0.5, 0.0)
+        if naam == "E209":
+            return trap(kanteling(0.4, 0.1), 63, 0.5)
+        if naam == "E210":
+            return trap(kanteling(0.4, 0.1), 63, 0.75)
+        if naam == "E211":
+            return kanteling(0.4, 0.1) * (1.0 if boven3 else 0.75)
+        if naam == "E212":
+            return trap(kanteling(0.4, 0.1), 126, 0.75)
+        if naam == "E213":
+            return kanteling(0.4, 0.1, 252)
+        if naam == "E214":
+            niv = np.cumprod(1 + RR[:, -252:].mean(0))
+            return kanteling(0.4, 0.1) * (0.75 if niv[-1] < 0.85 * niv.max() else 1.0)
+        if naam == "E215":
+            return trap(kanteling(0.5, 0.0), 63, 0.75)
+        return kanteling(0.5, 0.0) * (1.0 if boven3 else 0.75)
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -599,7 +629,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 207)):
+    if naam in tuple(f"E{i}" for i in range(27, 217)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
