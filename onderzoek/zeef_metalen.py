@@ -351,6 +351,30 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         if naam == "E215":
             return trap(kanteling(0.5, 0.0), 63, 0.75)
         return kanteling(0.5, 0.0) * (1.0 if boven3 else 0.75)
+    if naam in tuple(f"E{i}" for i in range(217, 227)):  # ronde E217 tot en met E226: paren, vertraagde rangen, rangsommen over horizons
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        rang = lambda x: np.argsort(np.argsort(x))
+        r = lambda n: H[:, -1] / H[:, -1 - n] - 1
+        par = {"E217": (0, 2), "E218": (0, 3), "E219": (1, 3), "E220": (1, 2)}
+        if naam in par:  # verhouding van twee metalen boven haar mediaan van 252 dagen: het tweede metaal 0,35 en het eerste 0,15, anders omgekeerd; de andere twee 0,25
+            a, b = par[naam]
+            q = H[a] / H[b]
+            w = np.full(4, 0.25)
+            w[a], w[b] = (0.15, 0.35) if q[-1] > np.median(q) else (0.35, 0.15)
+            return w / w.sum()
+        if naam == "E221":  # de twee metalen met de laagste 63-daagse verandering van drie maanden geleden (dag -64 tot -127) 0,35
+            return kant(np.argsort(H[:, -64] / H[:, -127] - 1)[:2]) / 1.0
+        if naam == "E222":  # de twee metalen met de laagste beweeglijkheid over 252 dagen 0,35
+            return kant(np.argsort(RR[:, -252:].std(1))[:2]) / 1.0
+        if naam == "E223":  # gewicht evenredig met max(0,01; 252-daagse verandering gedeeld door beweeglijkheid)
+            w = np.maximum(0.01, r(252) / RR[:, -252:].std(1))
+            return w / w.sum()
+        if naam == "E224":  # dip in een stijgende markt: rang van 252-daagse verandering (hoog goed) min rang van 21-daagse (laag goed): de twee hoogste 0,35
+            return kant(np.argsort(-(rang(r(252)) - rang(r(21))), kind="stable")[:2]) / 1.0
+        if naam == "E225":  # idem met 63 dagen in plaats van 21
+            return kant(np.argsort(-(rang(r(252)) - rang(r(63))), kind="stable")[:2]) / 1.0
+        # E226: gemiddelde rang over de verandering van 21, 63, 126 en 252 dagen: de twee hoogste 0,35
+        return kant(np.argsort(-sum(rang(r(n)) for n in (21, 63, 126, 252)), kind="stable")[:2]) / 1.0
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -629,7 +653,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 217)):
+    if naam in tuple(f"E{i}" for i in range(27, 227)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
