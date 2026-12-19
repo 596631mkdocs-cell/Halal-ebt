@@ -242,6 +242,27 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     if naam == "E167":  # omgekeerd evenredig met het kwadraat van de beweeglijkheid over 63 dagen, samen 1
         w = 1 / RR[:, -63:].std(1) ** 2
         return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(177, 187)):  # ronde E177 tot en met E186: belegde deel stapsgewijs naar de breedte van de markt
+        boven = lambda n: sum(H[i, -1] > H[i, -n:].mean() for i in range(4))
+        if naam in ("E177", "E178", "E179"):  # gelijk gewicht maal (0,5 + 0,5 maal aandeel metalen boven hun gemiddelde van 63, 126 resp. 252 dagen)
+            n = {"E177": 63, "E178": 126, "E179": 252}[naam]
+            return np.full(4, 0.25) * (0.5 + 0.5 * boven(n) / 4)
+        if naam == "E180":  # gelijk gewicht maal (0,75 + 0,25 maal aandeel boven 21-daags gemiddelde)
+            return np.full(4, 0.25) * (0.75 + 0.25 * boven(21) / 4)
+        if naam == "E181":  # E125 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
+            return nieuw_w("E125", H, RR) * (0.5 + 0.5 * boven(63) / 4)
+        if naam == "E182":  # E150 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
+            return nieuw_w("E150", H, RR) * (0.5 + 0.5 * boven(63) / 4)
+        if naam == "E183":  # gelijk gewicht maal (1 min 0,25 maal aantal metalen dat in 21 dagen meer dan 5 procent daalde)
+            slecht = sum(H[i, -1] / H[i, -22] - 1 < -0.05 for i in range(4))
+            return np.full(4, 0.25) * (1 - 0.25 * slecht)
+        if naam == "E184":  # gelijk gewicht; 0,6 als het mandje in 63 dagen daalde, anders 1
+            m = np.cumprod(1 + RR[:, -63:].mean(0))[-1]
+            return np.full(4, 0.25) * (0.6 if m < 1 else 1.0)
+        if naam == "E185":  # E111 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
+            return nieuw_w("E111", H, RR) * (0.5 + 0.5 * boven(63) / 4)
+        if naam == "E186":  # E120 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
+            return nieuw_w("E120", H, RR) * (0.5 + 0.5 * boven(63) / 4)
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -520,7 +541,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 177)):
+    if naam in tuple(f"E{i}" for i in range(27, 187)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
