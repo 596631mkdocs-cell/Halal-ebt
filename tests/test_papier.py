@@ -92,3 +92,16 @@ def test_weekend_en_ongewijzigde_koers_tellen_niet(tmp_path, monkeypatch):
     assert papier.draai("x", tmp_path, datetime(2026, 12, 19, 9, tzinfo=UTC), PRIJZEN)["melding"] == "geen handelsdag"
     assert papier.draai("x", tmp_path, datetime(2026, 12, 14, 9, tzinfo=UTC), PRIJZEN)["melding"] == "klaar"
     assert papier.draai("x", tmp_path, datetime(2026, 12, 15, 9, tzinfo=UTC), PRIJZEN)["melding"].startswith("geen nieuwe koers")
+
+
+def test_p5_is_e182_gewichten():
+    import random
+
+    rnd = random.Random(7)
+    r = {n: [rnd.gauss(0.0003, 0.01) for _ in range(300)] for n in papier.NAMEN}
+    gew = papier.gewichten_p5(r)
+    assert sorted(set(round(g / max(gew.values()), 6) for g in gew.values()))[0] > 0
+    assert sum(gew.values()) <= 1.0 + 1e-9 and all(g >= 0 for g in gew.values())
+    assert len(set(round(g, 9) for g in gew.values())) == 2
+    with pytest.raises(ValueError):
+        papier.gewichten_p5({n: [0.01] * 10 for n in papier.NAMEN})
