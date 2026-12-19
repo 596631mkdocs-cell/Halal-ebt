@@ -289,6 +289,38 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         # E196: E150 maal (0,5 plus 0,5 maal het aandeel metalen met een positieve 21-daagse koersverandering)
         pos = sum(H[i, -1] > H[i, -22] for i in range(4))
         return nieuw_w("E150", H, RR) * (0.5 + 0.5 * pos / 4)
+    if naam in tuple(f"E{i}" for i in range(197, 207)):  # ronde E197 tot en met E206: dagpatronen (aandeel stijgdagen, autocorrelatie, gemiddelde dagbeweging)
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        stijg = lambda n: (RR[:, -n:] > 0).mean(1)
+        if naam == "E197":  # vaste belegging 0,8 gelijk gewicht (controle op de waarde van beleggen met rest contant)
+            return np.full(4, 0.2)
+        if naam == "E198":  # de twee metalen met het hoogste aandeel stijgdagen (126 dagen) 0,35
+            return kant(np.argsort(-stijg(126))[:2]) / 1.0
+        if naam == "E199":  # de twee metalen met het laagste aandeel stijgdagen (126 dagen) 0,35
+            return kant(np.argsort(stijg(126))[:2]) / 1.0
+        if naam == "E200":  # laagste verhouding tussen beweeglijkheid van 21 en van 63 dagen: de twee laagste 0,35
+            return kant(np.argsort(RR[:, -21:].std(1) / RR[:, -63:].std(1))[:2]) / 1.0
+        if naam == "E201":  # hoogste autocorrelatie (126 dagen, vertraging 1): de twee hoogste 0,35
+            x = RR[:, -126:]
+            ac = np.array([np.corrcoef(x[i, 1:], x[i, :-1])[0, 1] for i in range(4)])
+            return kant(np.argsort(-ac)[:2]) / 1.0
+        if naam == "E202":  # omgekeerde gemiddelde absolute dagbeweging (63 dagen), samen 1
+            w = 1 / np.abs(RR[:, -63:]).mean(1)
+            return w / w.sum()
+        if naam == "E203":  # de twee metalen met het kleinste verschil tussen het gemiddelde en de mediaan van de dagrendementen (126 dagen) 0,35
+            x = RR[:, -126:]
+            return kant(np.argsort(np.abs(x.mean(1) - np.median(x, axis=1)) / x.std(1))[:2]) / 1.0
+        if naam == "E204":  # de twee metalen met de kleinste diepste val binnen 252 dagen 0,35
+            niv = H[:, -252:] / np.maximum.accumulate(H[:, -252:], axis=1)
+            return kant(np.argsort(-niv.min(1))[:2]) / 1.0
+        if naam == "E205":  # E150 met een ruimere kanteling: 0,4 en 0,1
+            niv = H[:, -126:] / np.maximum.accumulate(H[:, -126:], axis=1)
+            w = np.full(4, 0.1)
+            w[np.argsort(-niv.min(1))[:2]] = 0.4
+            return w
+        # E206: de twee metalen met het kleinste verschil tussen laagste en hoogste maandrendement (6 maanden van 21 dagen) 0,35
+        m = np.array([[H[i, -1 - 21 * b] / H[i, -22 - 21 * b] - 1 for b in range(6)] for i in range(4)])
+        return kant(np.argsort(m.max(1) - m.min(1))[:2]) / 1.0
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -567,7 +599,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 197)):
+    if naam in tuple(f"E{i}" for i in range(27, 207)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
