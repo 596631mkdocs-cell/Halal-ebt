@@ -60,6 +60,11 @@ COMBI = {  # naam: (soort, onderdelen)
     "E172": ("gem", ["E150", "E125", "E120"]), "E173": ("vol", ["E150"]),
     "E174": ("gembreedte", ["E166"], 3, 0.75), "E175": ("gemrem", ["E166"], 0.15, 0.75),
     "E176": ("gem", ["E150", "E119"]),
+    "E227": ("gembreedte", ["E222"], 3, 0.75), "E228": ("gembreedte", ["E224"], 3, 0.75),
+    "E229": ("gembreedte", ["E225"], 3, 0.75), "E230": ("gembreedte", ["E226"], 3, 0.75),
+    "E231": ("gembreedte", ["E223"], 3, 0.75), "E232": ("gembreedte", ["E217"], 3, 0.75),
+    "E233": ("gembreedte", ["E221"], 3, 0.75), "E234": ("gembreedte", ["E152"], 3, 0.75),
+    "E235": ("gembreedte", ["E154"], 3, 0.75), "E236": ("gembreedte", ["E204"], 3, 0.75),
     "E97": ("gembreedte", ["E94"], 3, 0.75), "E98": ("gembreedte", ["E94"], 2, 0.5),
     "E99": ("gem", ["E94", "E37"]), "E100": ("gem", ["E94", "E46"]), "E101": ("gem", ["E94", "E27"]),
     "E102": ("vol", ["E94"]), "E103": ("gem", ["E94", "E42", "E45"]), "E106": ("gemrem", ["E94"], 0.15, 0.75),
@@ -653,7 +658,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 227)):
+    if naam in tuple(f"E{i}" for i in range(27, 237)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
