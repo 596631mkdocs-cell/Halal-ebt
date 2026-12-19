@@ -380,6 +380,35 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             return kant(np.argsort(-(rang(r(252)) - rang(r(63))), kind="stable")[:2]) / 1.0
         # E226: gemiddelde rang over de verandering van 21, 63, 126 en 252 dagen: de twee hoogste 0,35
         return kant(np.argsort(-sum(rang(r(n)) for n in (21, 63, 126, 252)), kind="stable")[:2]) / 1.0
+    if naam in tuple(f"E{i}" for i in range(237, 247)):  # ronde E237 tot en met E246: de drawdown-keuze van E216 met andere vensters en andere maten
+        boven3 = sum(H[i, -1] > H[i, -63:].mean() for i in range(4)) >= 3
+        rem = 1.0 if boven3 else 0.75
+        def dd(n):
+            return H[:, -n:] / np.maximum.accumulate(H[:, -n:], axis=1)
+        def twee(score):  # de twee metalen met de hoogste score krijgen 0,5 elk
+            w = np.zeros(4)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.5
+            return w
+        vensters = {"E237": 63, "E238": 189, "E239": 252, "E240": 84}
+        if naam in vensters:
+            return twee(dd(vensters[naam]).min(1)) * rem
+        if naam == "E241":  # huidige val vanaf het hoogste slot van 126 dagen (kleinste val beste)
+            return twee(H[:, -1] / H[:, -126:].max(1)) * rem
+        if naam == "E242":  # ulcerindex: wortel van het gemiddelde kwadraat van de val over 126 dagen (kleinste beste)
+            return twee(-np.sqrt(((1 - dd(126)) ** 2).mean(1))) * rem
+        if naam == "E243":  # aandeel dagen binnen 5 procent van het hoogste slot over 126 dagen (hoogste beste)
+            return twee((dd(126) >= 0.95).mean(1)) * rem
+        if naam == "E244":  # E182 met venster 252
+            niv = dd(252)
+            w = np.full(4, 0.15)
+            w[np.argsort(-niv.min(1))[:2]] = 0.35
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return w * (0.5 + 0.5 * boven / 4)
+        if naam == "E245":  # de drie metalen met de kleinste diepste val 126 dagen 1/3 elk, met breedterem
+            w = np.zeros(4)
+            w[np.argsort(-dd(126).min(1), kind="stable")[:3]] = 1 / 3
+            return w * rem
+        return twee(dd(126).min(1))  # E246: E216 zonder breedterem
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -658,7 +687,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 237)):
+    if naam in tuple(f"E{i}" for i in range(27, 247)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
