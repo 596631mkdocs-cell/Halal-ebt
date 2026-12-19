@@ -181,6 +181,38 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         else:  # E126: vaste gewichten, goud 0,4 en de rest 0,2
             return np.array([0.4, 0.2, 0.2, 0.2])
         return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(147, 157)):  # ronde E147 tot en met E156: continue weging en neerwaartse beweeglijkheid
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        r252 = H[:, -1] / H[:, -252] - 1
+        d = np.abs((H[:, -1] / H[:, -64] - 1) - r252 / 4)
+        neer = lambda n: np.sqrt((np.minimum(RR[:, -n:], 0) ** 2).mean(1))
+        if naam in ("E147", "E148"):  # gewicht omgekeerd evenredig met (verschil 63-daagse en kwart van 252-daagse verandering + 0,02 resp. 0,05)
+            w = 1 / (d + (0.02 if naam == "E147" else 0.05))
+        elif naam == "E150":  # de twee metalen met de kleinste diepste val in 126 dagen 0,35
+            niv = H[:, -126:] / np.maximum.accumulate(H[:, -126:], axis=1)
+            w = kant(np.argsort(-niv.min(1))[:2])
+        elif naam == "E151":  # 63-daagse verandering gedeeld door neerwaartse beweeglijkheid: de twee hoogste 0,35
+            w = kant(np.argsort(-(H[:, -1] / H[:, -64] - 1) / neer(63))[:2])
+        elif naam == "E152":  # de twee metalen met de laagste neerwaartse beweeglijkheid (126 dagen) 0,35
+            w = kant(np.argsort(neer(126))[:2])
+        elif naam == "E153":  # omgekeerde neerwaartse beweeglijkheid (126 dagen)
+            w = 1 / neer(126)
+        elif naam == "E154":  # laagste welving (kurtosis) van de dagrendementen, 252 dagen: de twee laagste 0,35
+            x = RR[:, -252:]
+            ku = ((x - x.mean(1, keepdims=True)) ** 4).mean(1) / x.std(1) ** 4
+            w = kant(np.argsort(ku)[:2])
+        elif naam == "E155":  # kleinste verhouding tussen de spanwijdte van 21 en van 252 dagen: de twee laagste 0,35
+            sp = lambda n: H[:, -n:].max(1) / H[:, -n:].min(1) - 1
+            w = kant(np.argsort(sp(21) / sp(252))[:2])
+        elif naam == "E156":  # het metaal met de hoogste beweeglijkheid (63 dagen) krijgt 0, de andere drie 1/3
+            w = np.ones(4)
+            w[np.argmax(RR[:, -63:].std(1))] = 0.0
+        else:  # E149: E147 met breedterem 3 van 4 maal 0,75
+            w = 1 / (d + 0.02)
+            w = w / w.sum()
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return w * (1.0 if boven >= 3 else 0.75)
+        return w / w.sum()
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -459,7 +491,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 147)):
+    if naam in tuple(f"E{i}" for i in range(27, 157)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
