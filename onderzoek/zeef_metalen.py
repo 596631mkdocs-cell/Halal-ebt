@@ -263,6 +263,32 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             return nieuw_w("E111", H, RR) * (0.5 + 0.5 * boven(63) / 4)
         if naam == "E186":  # E120 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
             return nieuw_w("E120", H, RR) * (0.5 + 0.5 * boven(63) / 4)
+    if naam in tuple(f"E{i}" for i in range(187, 197)):  # ronde E187 tot en met E196: de trapsgewijze rem van E182 met andere instellingen en basisregels
+        def trap(w, n, laag):
+            boven = sum(H[i, -1] > H[i, -n:].mean() for i in range(4))
+            return w * (laag + (1 - laag) * boven / 4)
+        if naam == "E187":
+            return trap(nieuw_w("E150", H, RR), 126, 0.5)
+        if naam == "E188":
+            return trap(nieuw_w("E150", H, RR), 21, 0.5)
+        if naam == "E189":
+            return trap(nieuw_w("E150", H, RR), 63, 0.25)
+        if naam == "E190":
+            return trap(nieuw_w("E150", H, RR), 63, 0.75)
+        if naam == "E191":
+            return trap(nieuw_w("E166", H, RR), 63, 0.5)
+        if naam == "E192":
+            return trap(nieuw_w("E111", H, RR), 126, 0.5)
+        if naam == "E193":
+            return trap(nieuw_w("E170", H, RR), 63, 0.5)
+        if naam == "E194":
+            return trap(nieuw_w("E173", H, RR), 63, 0.5)
+        if naam == "E195":  # E182 met bovendien de valrem van E175 (mandje meer dan 15 procent onder zijn top van 252 dagen: maal 0,75)
+            niv = np.cumprod(1 + RR[:, -252:].mean(0))
+            return trap(nieuw_w("E150", H, RR), 63, 0.5) * (0.75 if niv[-1] < 0.85 * niv.max() else 1.0)
+        # E196: E150 maal (0,5 plus 0,5 maal het aandeel metalen met een positieve 21-daagse koersverandering)
+        pos = sum(H[i, -1] > H[i, -22] for i in range(4))
+        return nieuw_w("E150", H, RR) * (0.5 + 0.5 * pos / 4)
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -541,7 +567,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 187)):
+    if naam in tuple(f"E{i}" for i in range(27, 197)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
