@@ -182,7 +182,7 @@ def gewichten(regel, rng, r_all):
             else:
                 niv = np.cumprod(1 + rr.mean(1))
                 uit[j] = 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2
-        elif regel in tuple(f"E{i}" for i in range(27, 167)):
+        elif regel in tuple(f"E{i}" for i in range(27, 177)):
             rr = r_all[eind - 252 : eind]
             H = np.cumprod(1 + rr, axis=0).T
             uit[j] = zm.nieuw_w(regel, H, rr.T[:, 1:])

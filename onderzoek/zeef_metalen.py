@@ -55,6 +55,11 @@ COMBI = {  # naam: (soort, onderdelen)
     "E145": ("gembreedte", ["E121"], 3, 0.75), "E146": ("gembreedte", ["E107"], 3, 0.75),
     "E163": ("gembreedte", ["E125", "E111", "E120"], 3, 0.75), "E164": ("gembreedte", ["E120", "E111"], 3, 0.75),
     "E165": ("gembreedte", ["E125", "E150"], 3, 0.75), "E166": ("gem", ["E150", "E125"]),
+    "E168": ("gembreedte", ["E150"], 3, 0.75), "E169": ("gem", ["E150", "E111"]),
+    "E170": ("gem", ["E150", "E120"]), "E171": ("gembreedte", ["E150", "E120"], 3, 0.75),
+    "E172": ("gem", ["E150", "E125", "E120"]), "E173": ("vol", ["E150"]),
+    "E174": ("gembreedte", ["E166"], 3, 0.75), "E175": ("gemrem", ["E166"], 0.15, 0.75),
+    "E176": ("gem", ["E150", "E119"]),
     "E97": ("gembreedte", ["E94"], 3, 0.75), "E98": ("gembreedte", ["E94"], 2, 0.5),
     "E99": ("gem", ["E94", "E37"]), "E100": ("gem", ["E94", "E46"]), "E101": ("gem", ["E94", "E27"]),
     "E102": ("vol", ["E94"]), "E103": ("gem", ["E94", "E42", "E45"]), "E106": ("gemrem", ["E94"], 0.15, 0.75),
@@ -233,6 +238,9 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             w = kant(np.argsort(rang(d) + rang(RR[:, -63:].std(1)), kind="stable")[:2])
         else:  # E162: som van rangen: kleine afwijking van E125 en lage scheefheid 252 dagen
             w = kant(np.argsort(rang(d) + rang(sk(RR[:, -252:])), kind="stable")[:2])
+        return w / w.sum()
+    if naam == "E167":  # omgekeerd evenredig met het kwadraat van de beweeglijkheid over 63 dagen, samen 1
+        w = 1 / RR[:, -63:].std(1) ** 2
         return w / w.sum()
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
@@ -512,7 +520,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 167)):
+    if naam in tuple(f"E{i}" for i in range(27, 177)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
