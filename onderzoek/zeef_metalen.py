@@ -53,6 +53,8 @@ COMBI = {  # naam: (soort, onderdelen)
     "E141": ("gembreedte", ["E136"], 3, 0.75), "E142": ("gembreedte", ["E119"], 3, 0.75),
     "E143": ("gembreedte", ["E111"], 3, 0.75), "E144": ("gembreedte", ["E123"], 3, 0.75),
     "E145": ("gembreedte", ["E121"], 3, 0.75), "E146": ("gembreedte", ["E107"], 3, 0.75),
+    "E163": ("gembreedte", ["E125", "E111", "E120"], 3, 0.75), "E164": ("gembreedte", ["E120", "E111"], 3, 0.75),
+    "E165": ("gembreedte", ["E125", "E150"], 3, 0.75), "E166": ("gem", ["E150", "E125"]),
     "E97": ("gembreedte", ["E94"], 3, 0.75), "E98": ("gembreedte", ["E94"], 2, 0.5),
     "E99": ("gem", ["E94", "E37"]), "E100": ("gem", ["E94", "E46"]), "E101": ("gem", ["E94", "E27"]),
     "E102": ("vol", ["E94"]), "E103": ("gem", ["E94", "E42", "E45"]), "E106": ("gemrem", ["E94"], 0.15, 0.75),
@@ -212,6 +214,25 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             w = w / w.sum()
             boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
             return w * (1.0 if boven >= 3 else 0.75)
+        return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(157, 163)):  # ronde E157 tot en met E166: lange omkering en samengestelde rangen
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        rang = lambda x: np.argsort(np.argsort(x))
+        d = np.abs((H[:, -1] / H[:, -64] - 1) - (H[:, -1] / H[:, -252] - 1) / 4)
+        sk = lambda x: ((x - x.mean(1, keepdims=True)) ** 3).mean(1) / x.std(1) ** 3
+        if naam in ("E157", "E158"):  # koers gedeeld door 252-daags gemiddelde: de twee laagste (E157) resp. hoogste (E158) 0,35
+            q = H[:, -1] / H[:, -252:].mean(1)
+            w = kant(np.argsort(q if naam == "E157" else -q)[:2])
+        elif naam == "E159":  # laagste correlatie met het mandje over 63 dagen: de twee laagste 0,35
+            m = RR[:, -63:].mean(0)
+            w = kant(np.argsort([np.corrcoef(RR[i, -63:], m)[0, 1] for i in range(4)])[:2])
+        elif naam == "E160":  # som van rangen: lage beweeglijkheid 63 dagen, lage neerwaartse beweeglijkheid 126 dagen, lage scheefheid 252 dagen
+            neer = np.sqrt((np.minimum(RR[:, -126:], 0) ** 2).mean(1))
+            w = kant(np.argsort(rang(RR[:, -63:].std(1)) + rang(neer) + rang(sk(RR[:, -252:])), kind="stable")[:2])
+        elif naam == "E161":  # som van rangen: kleine afwijking van E125 en lage beweeglijkheid 63 dagen
+            w = kant(np.argsort(rang(d) + rang(RR[:, -63:].std(1)), kind="stable")[:2])
+        else:  # E162: som van rangen: kleine afwijking van E125 en lage scheefheid 252 dagen
+            w = kant(np.argsort(rang(d) + rang(sk(RR[:, -252:])), kind="stable")[:2])
         return w / w.sum()
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
@@ -491,7 +512,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 157)):
+    if naam in tuple(f"E{i}" for i in range(27, 167)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
