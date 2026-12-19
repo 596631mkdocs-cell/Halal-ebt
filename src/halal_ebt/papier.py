@@ -27,6 +27,8 @@ from .kern import UTC, tijd_naar_tekst, vaste_json, vingerafdruk
 
 EERSTE_DAG = date(2026, 12, 14)
 EERSTE_DAG_P5 = date(2026, 12, 21)  # P5 (= E182) begint later dan P1 tot en met P4; zie voorregistraties/P5-E182-op-papier.md
+EERSTE_DAG_P6 = date(2026, 12, 21)  # P6 (= E216); zie voorregistraties/P6-E216-op-papier.md
+LATER = {"P5": EERSTE_DAG_P5, "P6": EERSTE_DAG_P6}
 START_EURO = 1000.0
 KOSTEN = 0.002  # per order, deel van de omzet
 METALEN = {  # naam: (ticker op de oefenrekening, ISIN, NAV-bestand)
@@ -36,8 +38,8 @@ METALEN = {  # naam: (ticker op de oefenrekening, ISIN, NAV-bestand)
     "palladium": ("VZLBd_EQ", "JE00B1VS3002", "data-ronde2/wisdomtree/physical-palladium-JE00B1VS3002.xlsx"),
 }
 NAMEN = list(METALEN)
-REGELS = ("P1", "P2", "P3", "P4", "P5", "mandje")
-TE_BEOORDELEN = ("P1", "P2", "P3", "P4", "P5")
+REGELS = ("P1", "P2", "P3", "P4", "P5", "P6", "mandje")
+TE_BEOORDELEN = ("P1", "P2", "P3", "P4", "P5", "P6")
 KORT, LANG = 63, 252
 
 
@@ -83,6 +85,30 @@ def gewichten_p5(rendementen: dict[str, list[float]]) -> dict[str, float]:
     beste = sorted(NAMEN, key=lambda n: (-diepst[n], NAMEN.index(n)))[:2]
     factor = 0.5 + 0.5 * boven / 4
     return {naam: (0.35 if naam in beste else 0.15) * factor for naam in NAMEN}
+
+
+def gewichten_p6(rendementen: dict[str, list[float]]) -> dict[str, float]:
+    """P6 = E216: de twee metalen met de kleinste diepste val binnen 126 dagen krijgen 0,5 elk, de twee andere 0; staan minder dan
+    3 van de 4 metalen boven hun 63-daags gemiddelde, dan alle gewichten maal 0,75 (rest contant)."""
+    diepst, boven = {}, 0
+    for naam in NAMEN:
+        r = rendementen[naam]
+        if len(r) < 126:
+            raise ValueError(f"{naam}: minder dan 126 dagrendementen")
+        niveau, reeks = 1.0, [1.0]
+        for x in r[-125:]:
+            niveau *= 1.0 + x
+            reeks.append(niveau)
+        top, laagste = 0.0, 1.0
+        for n in reeks:
+            top = max(top, n)
+            laagste = min(laagste, n / top)
+        diepst[naam] = laagste
+        if reeks[-1] > sum(reeks[-63:]) / 63:
+            boven += 1
+    beste = sorted(NAMEN, key=lambda n: (-diepst[n], NAMEN.index(n)))[:2]
+    factor = 1.0 if boven >= 3 else 0.75
+    return {naam: (0.5 if naam in beste else 0.0) * factor for naam in NAMEN}
 
 
 def gewichten_p2() -> dict[str, float]:
@@ -249,7 +275,7 @@ def draai(data: str | Path, staat: str | Path, nu: datetime, prijzen: dict[str, 
     maand = dag.strftime("%Y-%m")
     verwerkt = {}
     for regel in REGELS:
-        if regel == "P5" and dag < EERSTE_DAG_P5:
+        if regel in LATER and dag < LATER[regel]:
             verwerkt[regel] = False
             continue
         pad = staat / f"kasboek-{regel}.jsonl"
@@ -257,9 +283,9 @@ def draai(data: str | Path, staat: str | Path, nu: datetime, prijzen: dict[str, 
         kas = boek[-1]["kas"] if boek else nieuw_kasboek()
         besluit = None
         if not boek or boek[-1]["maand"] != maand:
-            if regel in ("P1", "P3", "P4", "P5"):
+            if regel in ("P1", "P3", "P4", "P5", "P6"):
                 rend = rendementen_uit(nav_reeksen(data), koersen[:-1])
-                doel = {"P1": gewichten_p1, "P3": gewichten_p3, "P4": gewichten_p4, "P5": gewichten_p5}[regel](rend)
+                doel = {"P1": gewichten_p1, "P3": gewichten_p3, "P4": gewichten_p4, "P5": gewichten_p5, "P6": gewichten_p6}[regel](rend)
             else:
                 doel = gewichten_p2()
             if regel == "mandje":
@@ -297,15 +323,15 @@ def meet(staat: str | Path, tot: date | None = None) -> dict:
     for regel in TE_BEOORDELEN:
         r = uit.get(regel)
         m = mandje
-        if regel == "P5" and r and mandje:  # P5 begint later: het mandje telt vanaf de eerste dag van P5
-            eerste = next((x["dag"] for x in boeken["P5"] if tot is None or date.fromisoformat(x["dag"]) <= tot), None)
+        if regel in LATER and r and mandje:  # P5 en P6 beginnen later: het mandje telt vanaf hun eerste dag
+            eerste = next((x["dag"] for x in boeken[regel] if tot is None or date.fromisoformat(x["dag"]) <= tot), None)
             mrijen = [x for x in boeken["mandje"] if x["dag"] >= eerste and (tot is None or date.fromisoformat(x["dag"]) <= tot)] if eerste else []
             if mrijen:
                 w = [x["waarde"] / mrijen[0]["waarde"] * START_EURO for x in mrijen]
                 m = {"dagen": len(w), "rendement": w[-1] / START_EURO - 1.0, "diepste_val": grootste_val([START_EURO] + w)}
         if r and m:
             vast = m["rendement"]
-            deel = 1.0 if regel == "P5" else 0.75  # P5 meet met de lat van 17 december 2026: rendement minstens als het mandje
+            deel = 1.0 if regel in LATER else 0.75  # P5 en P6 meten met de lat van 17 december 2026: rendement minstens als het mandje
             nodig = deel * vast if vast > 0 else vast
             r["rustig"] = bool(
                 m["diepste_val"] > 0 and r["rendement"] >= nodig and r["diepste_val"] <= 0.75 * m["diepste_val"]

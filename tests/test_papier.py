@@ -105,3 +105,15 @@ def test_p5_is_e182_gewichten():
     assert len(set(round(g, 9) for g in gew.values())) == 2
     with pytest.raises(ValueError):
         papier.gewichten_p5({n: [0.01] * 10 for n in papier.NAMEN})
+
+
+def test_p6_is_e216_gewichten():
+    import random
+
+    rnd = random.Random(11)
+    r = {n: [rnd.gauss(0.0003, 0.01) for _ in range(300)] for n in papier.NAMEN}
+    gew = papier.gewichten_p6(r)
+    assert sum(1 for g in gew.values() if g > 0) == 2
+    assert sum(gew.values()) in (pytest.approx(1.0), pytest.approx(0.75))
+    with pytest.raises(ValueError):
+        papier.gewichten_p6({n: [0.01] * 10 for n in papier.NAMEN})
