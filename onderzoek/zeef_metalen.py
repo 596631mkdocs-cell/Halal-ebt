@@ -72,6 +72,7 @@ COMBI = {  # naam: (soort, onderdelen)
     "E317": ("gem", ["E260", "E300"]), "E318": ("gem", ["E260", "E313"]), "E319": ("gem", ["E296", "E300"]),
     "E320": ("gem", ["E300", "E313", "E314"]), "E321": ("gem", ["E260", "E300", "E313", "E314"]),
     "E322": ("gem", ["E296", "E260"]), "E323": ("gem", ["E296", "E260", "E300", "E313", "E314"]),
+    "E347": ("absorptierem", ["E335"]),
     "E324": ("absorptierem", ["E300"]), "E325": ("absorptierem", ["E260"]), "E326": ("absorptierem", ["E313"]),
     "E50": ("gem", ["E37", "E45"]), "E51": ("gem", ["E37", "E42", "E45"]),
     "E52": ("breedte", ["E37"]), "E53": ("gem", ["E37", "E46"]), "E54": ("gem", ["E42", "E46"]),
@@ -841,7 +842,7 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     return np.full(4, 0.25 if boven >= 3 else 0.125)
 
 
-CTX_REGELS = tuple(f"E{i}" for i in range(267, 273)) + tuple(f"E{i}" for i in range(273, 280)) + tuple(f"E{i}" for i in range(302, 307)) + tuple(f"E{i}" for i in range(340, 347))  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
+CTX_REGELS = tuple(f"E{i}" for i in range(267, 273)) + tuple(f"E{i}" for i in range(273, 280)) + tuple(f"E{i}" for i in range(302, 307)) + tuple(f"E{i}" for i in range(340, 347)) + ("E348", "E349", "E350")  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
 _CTX: dict = {}  # per beslissing gezet door zeef(): "maanden" (maand 1-12 per dag), "prijs" (dagen, 4), "eurusd" (dagen,), "rente" (dagen,), "maand" (beslismaand); alles tot en met de dag ervoor
 
 
@@ -927,6 +928,10 @@ def ctx_w(naam: str, c: dict) -> np.ndarray:
     """Gewichten (4,) voor E267 tot en met E272 uit de context ``c`` (zie _CTX). Volgorde goud, zilver, platina, palladium."""
     if naam in tuple(f"E{i}" for i in range(273, 280)):
         return leer_w(naam, c)
+    if naam in ("E348", "E349", "E350"):  # bijna-doorkomers met regelrotatie of patronen, maal het belegde deel van E296 (absorptierem)
+        basis = {"E348": "E341", "E349": "E343", "E350": "E345"}[naam]
+        Hn = c["prijs"][-253:].T
+        return ctx_w(basis, c) * nieuw_w("E296", Hn, np.diff(Hn, axis=1) / Hn[:, :-1]).sum()
     if naam in tuple(f"E{i}" for i in range(344, 347)):  # patronen leren uit de eigen geschiedenis (gepoold over de vier metalen), alleen afgesloten maanden
         P = c["prijs"]
         g = _maandgrenzen(c["maanden"])
@@ -1193,7 +1198,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 340)):
+    if naam in tuple(f"E{i}" for i in range(27, 348)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
