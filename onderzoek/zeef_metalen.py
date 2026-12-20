@@ -711,6 +711,13 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             return twee(y[:, -13:].mean(1) / -y[:, :13].mean(1))
         # E333: opwaarts potentieel over 126 dagen: gemiddelde winst boven 0 / neerwaartse afwijking
         return twee(np.maximum(x, 0).mean(1) / np.sqrt((np.minimum(x, 0) ** 2).mean(1)))
+    if naam in tuple(f"E{i}" for i in range(334, 340)):  # ronde E334 tot en met E339: stemmen over kantelingen (som van de gewichten, daarna de twee hoogste 0,35)
+        delen = {"E334": ["E260", "E300", "E313"], "E335": ["E260", "E300", "E313", "E314", "E333"], "E336": ["E260", "E333"],
+                 "E337": ["E300", "E313", "E333"], "E338": ["E260", "E300"], "E339": ["E313", "E314", "E333"]}[naam]
+        stem = np.sum([nieuw_w(d, H, RR) for d in delen], axis=0)
+        w = np.full(4, 0.15)
+        w[np.argsort(-stem, kind="stable")[:2]] = 0.35
+        return w
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -1128,7 +1135,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 334)):
+    if naam in tuple(f"E{i}" for i in range(27, 340)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}

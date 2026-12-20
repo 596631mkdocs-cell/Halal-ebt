@@ -191,7 +191,7 @@ def gewichten(regel, rng, r_all):
         elif regel in zm.CTX_REGELS:
             P = np.concatenate([np.ones((1, M)), np.cumprod(1 + r_all[:eind], axis=0)])[1:]
             uit[j] = zm.ctx_w(regel, {"prijs": P, "eurusd": fx_k[:eind], "rente": rente_k[:eind], "maanden": maanden_k[:eind], "maand": int(maanden_k[eind])})
-        elif regel in tuple(f"E{i}" for i in range(27, 334)):
+        elif regel in tuple(f"E{i}" for i in range(27, 340)):
             rr = r_all[eind - 252 : eind]
             H = np.cumprod(1 + rr, axis=0).T
             uit[j] = zm.nieuw_w(regel, H, rr.T[:, 1:])
