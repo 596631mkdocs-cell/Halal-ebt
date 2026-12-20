@@ -34,6 +34,12 @@ def gewichten(regel, rng, r_all):
     uit_nood = np.zeros(M, bool)  # E2: metalen die door de noodrem uit staan
     rem7 = False  # E7: rem op het mandje
     donchian = np.ones(M, bool)  # E21: stand per metaal
+    if regel in zm.CTX_REGELS:  # kunstmatige wisselkoers en rente zonder samenhang met de metalen (regel zonder kennis)
+        nd = r_all.shape[0]
+        fx_k = np.exp(np.cumsum(rng.standard_normal(nd) * 0.005))
+        stap = np.where(rng.random(nd // DPM + 1) < 0.1, rng.choice([-0.25, 0.25], nd // DPM + 1), 0.0)
+        rente_k = np.repeat(np.cumsum(stap), DPM)[:nd]
+        maanden_k = (np.arange(nd) // DPM) % 12 + 1
     for j in range(DEV_M):
         eind = (PRE_M + j) * DPM  # eerste dag van de maand in r_all
         if regel == "toeval":
@@ -182,6 +188,9 @@ def gewichten(regel, rng, r_all):
             else:
                 niv = np.cumprod(1 + rr.mean(1))
                 uit[j] = 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2
+        elif regel in zm.CTX_REGELS:
+            P = np.concatenate([np.ones((1, M)), np.cumprod(1 + r_all[:eind], axis=0)])[1:]
+            uit[j] = zm.ctx_w(regel, {"prijs": P, "eurusd": fx_k[:eind], "rente": rente_k[:eind], "maanden": maanden_k[:eind], "maand": int(maanden_k[eind])})
         elif regel in tuple(f"E{i}" for i in range(27, 267)):
             rr = r_all[eind - 252 : eind]
             H = np.cumprod(1 + rr, axis=0).T

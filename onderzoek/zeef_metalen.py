@@ -30,6 +30,7 @@ KOSTEN, VERSIES, HOOGUIT = 0.002, 199, 9
 BEHOUD = float(os.environ.get("BEHOUD", "1.0"))  # rendement minstens zoveel van het mandje; 0,75 tot 2026-12-17 21:22 UTC, daarna 1,0 (Mohamed)
 NAMEN = papier.NAMEN
 DAGELIJKS = {"D1": "E17", "D2": "E18", "D3": "E19", "D4": "E20", "D5": "E21", "D6": "E36", "D7": "E33", "D8": "E11", "D9": "E26", "D10": "E16"}  # dezelfde tekst, elke handelsdag
+_EXTRA: dict[str, np.ndarray] = {}  # wisselkoers en rente per handelsdag, gevuld door echte_data()
 _NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
 
 COMBI = {  # naam: (soort, onderdelen)
@@ -610,6 +611,40 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     return np.full(4, 0.25 if boven >= 3 else 0.125)
 
 
+CTX_REGELS = tuple(f"E{i}" for i in range(267, 273))  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
+_CTX: dict = {}  # per beslissing gezet door zeef(): "maanden" (maand 1-12 per dag), "prijs" (dagen, 4), "eurusd" (dagen,), "rente" (dagen,), "maand" (beslismaand); alles tot en met de dag ervoor
+
+
+def ctx_w(naam: str, c: dict) -> np.ndarray:
+    """Gewichten (4,) voor E267 tot en met E272 uit de context ``c`` (zie _CTX). Volgorde goud, zilver, platina, palladium."""
+    P, fx, rente = c["prijs"], c["eurusd"], c["rente"]
+    if naam == "E267":  # valuta-kanteling: is de euro over 63 dagen gedaald tegen de dollar, dan goud en zilver 0,35 (platina, palladium 0,15), anders omgekeerd
+        w = np.array([0.35, 0.35, 0.15, 0.15])
+        return w if fx[-1] < fx[-64] else w[::-1].copy()
+    if naam == "E268":  # dollar als belegd deel: gelijk gewicht; staat EUR/USD boven zijn gemiddelde van 200 dagen, dan maal 0,75
+        return np.full(4, 0.25) * (0.75 if fx[-1] > fx[-200:].mean() else 1.0)
+    if naam == "E269":  # de twee metalen met de kleinste absolute correlatie tussen hun dagrendement in euro en dat van EUR/USD (126 dagen) 0,35
+        x = np.diff(P[-127:], axis=0) / P[-127:-1]
+        f = np.diff(fx[-127:]) / fx[-127:-1]
+        corr = np.array([abs(np.corrcoef(x[:, i], f)[0, 1]) for i in range(4)])
+        w = np.full(4, 0.15)
+        w[np.argsort(corr, kind="stable")[:2]] = 0.35
+        return w
+    if naam == "E270":  # seizoensmomentum: gemiddeld dagrendement per metaal in dezelfde kalendermaand in alle eerdere jaren, de twee hoogste 0,35
+        x = np.diff(P, axis=0) / P[:-1]
+        sel = c["maanden"][1:] == c["maand"]
+        w = np.full(4, 0.25)
+        if sel.sum() >= 15:
+            w = np.full(4, 0.15)
+            w[np.argsort(-x[sel].mean(0), kind="stable")[:2]] = 0.35
+        return w
+    if naam == "E271":  # rente als belegd deel: gelijk gewicht; is de ECB-depositorente hoger dan 182 handelsdagen eerder, dan maal 0,75
+        return np.full(4, 0.25) * (0.75 if rente[-1] > rente[-183] else 1.0)
+    # E272: rentekanteling: is de depositorente hoger dan 182 handelsdagen eerder, dan platina en palladium 0,35 (goud, zilver 0,15), anders goud en zilver 0,35
+    w = np.array([0.15, 0.15, 0.35, 0.35])
+    return w if rente[-1] > rente[-183] else w[::-1].copy()
+
+
 def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     """Gewichten voor één beslismoment uit de dagkoersen tot dan (arrays per metaal, oud naar nieuw)."""
     if naam == "I1":  # 0,25 per metaal als het laatste slot boven het gemiddelde van de laatste 210 dagen ligt
@@ -767,6 +802,9 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
+    if naam in CTX_REGELS:
+        w = ctx_w(naam, _CTX)
+        return {n: float(w[i]) for i, n in enumerate(NAMEN)}
     if naam in tuple(f"E{i}" for i in range(27, 267)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
@@ -824,6 +862,9 @@ def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: da
     w = np.zeros((len(uitvoer), 4))
     for k, u in enumerate(uitvoer):
         hist = {n: prijs[: u, j] for j, n in enumerate(NAMEN)}
+        if basis in CTX_REGELS:
+            _CTX.update(prijs=prijs[:u], maanden=np.array([d.month for d in dagen[:u]]), maand=dagen[u].month,
+                        eurusd=_EXTRA["eurusd"][:u], rente=_EXTRA["rente"][:u])
         gw = gewichten_regel(basis, hist)
         w[k] = [gw[n] for n in NAMEN]
     p = prijs[eerste : idx[-1] + 1]
@@ -870,6 +911,19 @@ def echte_data(data: str) -> tuple[list[date], np.ndarray]:
         nav = laders.wisdomtree_nav(os.path.join(data, pad))[1]
         per[naam] = {k.tijd.date(): k.slot for k in laders.in_euro(naam, nav, eurusd)}
     gedeeld = sorted(set.intersection(*[set(v) for v in per.values()]))
+    # wisselkoers en depositorente per handelsdag: de laatste waarde met een datum tot en met die dag (EUR/USD verschijnt om
+    # 16:00 CET, de rente is vooraf aangekondigd); de beslissing gebruikt alleen dagen vóór de beslisdag
+    fx = sorted((date.fromisoformat(w.periode), w.waarde) for w in eurusd)
+    dfr = sorted((date.fromisoformat(w.periode), w.waarde) for w in laders.ecb_reeks(os.path.join(data, "data-live", "ecb", "depositorente.csv"), "depositorente"))
+    def vul(reeks):
+        uit, j, laatste = [], 0, np.nan
+        for d in gedeeld:
+            while j < len(reeks) and reeks[j][0] <= d:
+                laatste = reeks[j][1]
+                j += 1
+            uit.append(laatste)
+        return np.array(uit)
+    _EXTRA.update(eurusd=vul(fx), rente=vul(dfr))
     return gedeeld, np.array([[per[n][d] for n in NAMEN] for d in gedeeld])
 
 
