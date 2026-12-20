@@ -770,7 +770,7 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     return np.full(4, 0.25 if boven >= 3 else 0.125)
 
 
-CTX_REGELS = tuple(f"E{i}" for i in range(267, 273)) + tuple(f"E{i}" for i in range(273, 280))  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
+CTX_REGELS = tuple(f"E{i}" for i in range(267, 273)) + tuple(f"E{i}" for i in range(273, 280)) + tuple(f"E{i}" for i in range(302, 307))  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
 _CTX: dict = {}  # per beslissing gezet door zeef(): "maanden" (maand 1-12 per dag), "prijs" (dagen, 4), "eurusd" (dagen,), "rente" (dagen,), "maand" (beslismaand); alles tot en met de dag ervoor
 
 
@@ -856,6 +856,26 @@ def ctx_w(naam: str, c: dict) -> np.ndarray:
     """Gewichten (4,) voor E267 tot en met E272 uit de context ``c`` (zie _CTX). Volgorde goud, zilver, platina, palladium."""
     if naam in tuple(f"E{i}" for i in range(273, 280)):
         return leer_w(naam, c)
+    if naam in tuple(f"E{i}" for i in range(302, 307)):  # lange horizons (3 tot 4 jaar); gelijk gewicht zolang de geschiedenis te kort is
+        P = c["prijs"]
+        nodig = 1009 if naam == "E303" else 757
+        if len(P) < nodig:
+            return np.full(4, 0.25)
+        def twee(score):
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        if naam == "E302":  # omkering 36 maanden (DeBondt en Thaler): de twee metalen met de laagste koersverandering over 756 dagen 0,35
+            return twee(-(P[-1] / P[-757] - 1))
+        if naam == "E303":  # omkering 48 maanden (1008 dagen)
+            return twee(-(P[-1] / P[-1009] - 1))
+        if naam == "E304":  # 12-1 momentum min koersverandering over 756 dagen: de twee hoogste
+            return twee((P[-22] / P[-253] - 1) - (P[-1] / P[-757] - 1))
+        if naam == "E305":  # koers gedeeld door het gemiddelde slot van 756 dagen: de twee laagste
+            return twee(-(P[-1] / P[-756:].mean(0)))
+        # E306: mandje (gelijk gewogen index) boven zijn gemiddelde van 756 dagen: gelijk gewicht maal 0,75, anders 0,25 elk
+        idx = (P[-756:] / P[-756]).mean(1)
+        return np.full(4, 0.25) * (0.75 if idx[-1] > idx.mean() else 1.0)
     P, fx, rente = c["prijs"], c["eurusd"], c["rente"]
     if naam == "E267":  # valuta-kanteling: is de euro over 63 dagen gedaald tegen de dollar, dan goud en zilver 0,35 (platina, palladium 0,15), anders omgekeerd
         w = np.array([0.35, 0.35, 0.15, 0.15])
