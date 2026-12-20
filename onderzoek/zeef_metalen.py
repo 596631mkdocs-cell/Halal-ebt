@@ -444,6 +444,51 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             niv = np.cumprod(1 + RR[:, -252:].mean(0))
             return twee(-ulcer(126)) * rem * (0.75 if niv[-1] < 0.85 * niv.max() else 1.0)
         return twee(-(rang(-dd(126).min(1)) + rang(ulcer(126)))) * rem  # E256: som van rangen van diepste val en ulcerindex 126
+    if naam in tuple(f"E{i}" for i in range(257, 267)):  # ronde E257 tot en met E266: nieuwe families (loterij, beweeglijkheid van beweeglijkheid, versnelling, variantieverhouding, asymmetrische bèta, spreiding en scheefheid als belegd deel, winst/verlies-verhouding, leiderschap, kromming); geen breedterem
+        def twee(score):  # de twee metalen met de hoogste score 0,35, de twee andere 0,15
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        if naam == "E257":  # loterij: de twee metalen met de kleinste grootste dagstijging over 21 dagen
+            return twee(-RR[:, -21:].max(1))
+        if naam == "E258":  # beweeglijkheid van beweeglijkheid: spreiding van de 21-daagse beweeglijkheid (12 blokken van 21 dagen) gedeeld door het gemiddelde, de twee laagste
+            b = np.array([RR[:, -21 * (k + 1) : len(RR[0]) - 21 * k].std(1) for k in range(11)])
+            return twee(-(b.std(0) / b.mean(0)))
+        if naam == "E259":  # versnelling: koersverandering laatste 63 dagen min die van de 63 dagen ervoor, de twee hoogste
+            return twee((H[:, -1] / H[:, -64]) - (H[:, -64] / H[:, -127]))
+        if naam == "E260":  # variantieverhouding: beweeglijkheid van 5-daagse rendementen gedeeld door die van dagrendementen x wortel 5 (250 dagen), de twee hoogste (meest trendmatig)
+            lr = np.log(H[:, -251:])
+            v5 = np.diff(lr[:, ::5], axis=1).var(1)
+            v1 = np.diff(lr, axis=1).var(1) * 5
+            return twee(v5 / v1)
+        if naam == "E261":  # asymmetrische bèta: bèta op stijgdagen min bèta op daaldagen van het mandje (250 dagen), de twee hoogste
+            x = RR[:, -250:]
+            m = x.mean(0)
+            def beta(sel):
+                mm = m[sel] - m[sel].mean()
+                return ((x[:, sel] - x[:, sel].mean(1, keepdims=True)) * mm).mean(1) / (mm ** 2).mean()
+            return twee(beta(m > 0) - beta(m <= 0))
+        if naam == "E262":  # spreiding als belegd deel: gelijk gewicht; 0,75 belegd als de spreiding van de 21-daagse koersverandering tussen de metalen boven de mediaan van het afgelopen jaar ligt
+            sp = [np.std(H[:, -1 - k] / H[:, -22 - k]) for k in range(0, 230, 5)]
+            return np.full(4, 0.25) * (0.75 if sp[0] > np.median(sp) else 1.0)
+        if naam == "E263":  # scheefheid van het mandje als belegd deel: gelijk gewicht; 0,75 belegd als de scheefheid van de mandje-dagrendementen over 63 dagen negatief is
+            m = RR[:, -63:].mean(0)
+            s = ((m - m.mean()) ** 3).mean() / m.std() ** 3
+            return np.full(4, 0.25) * (0.75 if s < 0 else 1.0)
+        if naam == "E264":  # winst/verlies-verhouding: gemiddelde stijgdag gedeeld door gemiddelde daaldag (126 dagen), de twee hoogste
+            x = RR[:, -126:]
+            op = np.array([x[i][x[i] > 0].mean() for i in range(4)])
+            neer = np.array([-x[i][x[i] < 0].mean() for i in range(4)])
+            return twee(op / neer)
+        if naam == "E265":  # leiderschap: hoe vaak het metaal in de laatste 12 blokken van 21 dagen bij de twee sterkste hoorde, de twee hoogste
+            tel = np.zeros(4)
+            for k in range(11):
+                r = H[:, -1 - 21 * k] / H[:, -22 - 21 * k]
+                tel[np.argsort(-r, kind="stable")[:2]] += 1
+            return twee(tel)
+        # E266: kromming: tweedegraads fit van de log-koers over 126 dagen, de twee met de grootste positieve kromming
+        t = np.arange(126)
+        return twee(np.array([np.polyfit(t, np.log(H[i, -126:]), 2)[0] for i in range(4)]))
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -722,7 +767,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 257)):
+    if naam in tuple(f"E{i}" for i in range(27, 267)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
