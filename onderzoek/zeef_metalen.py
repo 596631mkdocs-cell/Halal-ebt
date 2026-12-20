@@ -561,6 +561,58 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             p_ = tel / tel.sum()
             ent[i] = -(p_ * np.log(p_)).sum()
         return twee(-ent)
+    if naam in tuple(f"E{i}" for i in range(290, 296)):  # ronde E290 tot en met E295: Kelly-dosering, regimemodellen (mengsel, verborgen Markov), Hurst
+        def twee(score):
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        def hmm_onrustig(x, iters=30):  # verborgen Markov-model met 2 normale toestanden (Baum-Welch); gefilterde kans op de onrustige toestand op de laatste dag
+            mu, sd = np.array([x.mean(), x.mean()]), np.array([x.std() * 0.7, x.std() * 1.5])
+            A, pi = np.array([[0.95, 0.05], [0.05, 0.95]]), np.array([0.5, 0.5])
+            for _ in range(iters):
+                b = np.exp(-0.5 * ((x[:, None] - mu) / sd) ** 2) / sd + 1e-300
+                al, c = np.zeros((len(x), 2)), np.zeros(len(x))
+                al[0] = pi * b[0]; c[0] = al[0].sum(); al[0] /= c[0]
+                for t in range(1, len(x)):
+                    al[t] = (al[t - 1] @ A) * b[t]; c[t] = al[t].sum(); al[t] /= c[t]
+                be = np.ones((len(x), 2))
+                for t in range(len(x) - 2, -1, -1):
+                    be[t] = A @ (b[t + 1] * be[t + 1]) / c[t + 1]
+                g = al * be; g /= g.sum(1, keepdims=True)
+                xi = (al[:-1, :, None] * A[None] * (b[1:] * be[1:])[:, None, :]) / c[1:, None, None]
+                A = xi.sum(0) / xi.sum((0, 2))[:, None]
+                pi = g[0]
+                mu = (g * x[:, None]).sum(0) / g.sum(0)
+                sd = np.sqrt((g * (x[:, None] - mu) ** 2).sum(0) / g.sum(0)) + 1e-9
+            return al[-1, int(np.argmax(sd))]
+        if naam == "E290":  # Kelly op het mandje: belegd deel = gemiddeld / variantie van de mandje-dagrendementen over 252 dagen, begrensd tussen 0,5 en 1; gelijk gewicht
+            m = RR[:, -252:].mean(0)
+            return np.full(4, 0.25) * float(np.clip(m.mean() / m.var(), 0.5, 1.0))
+        if naam == "E291":  # Kelly per metaal over 252 dagen: gemiddeld / variantie, begrensd tussen 0 en 0,5; som hooguit 1 (anders geschaald)
+            x = RR[:, -252:]
+            f = np.clip(x.mean(1) / x.var(1), 0, 0.5)
+            return f / max(1.0, f.sum())
+        if naam == "E292":  # half-Kelly per metaal over 126 dagen, begrensd tussen 0 en 0,5; som hooguit 1
+            x = RR[:, -126:]
+            f = np.clip(0.5 * x.mean(1) / x.var(1), 0, 0.5)
+            return f / max(1.0, f.sum())
+        if naam == "E293":  # verborgen Markov op het mandje (250 dagen): kans op de onrustige toestand boven 0,5: gelijk gewicht maal 0,75
+            return np.full(4, 0.25) * (0.75 if hmm_onrustig(RR[:, -250:].mean(0)) > 0.5 else 1.0)
+        if naam == "E294":  # verborgen Markov per metaal (250 dagen): de twee metalen met de kleinste kans op hun onrustige toestand 0,35
+            return twee(-np.array([hmm_onrustig(RR[i, -250:]) for i in range(4)]))
+        # E295: Hurst-exponent (herschaald bereik, vensters 8, 16, 32, 64, 125 dagen over 250 dagen): de twee hoogste 0,35
+        def hurst(x):
+            ns, rs = [8, 16, 32, 64, 125], []
+            for n in ns:
+                v = []
+                for k in range(len(x) // n):
+                    y = x[k * n : (k + 1) * n]
+                    z = np.cumsum(y - y.mean())
+                    if y.std() > 0:
+                        v.append((z.max() - z.min()) / y.std())
+                rs.append(np.mean(v))
+            return np.polyfit(np.log(ns), np.log(rs), 1)[0]
+        return twee(np.array([hurst(RR[i, -250:]) for i in range(4)]))
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -956,7 +1008,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 290)):
+    if naam in tuple(f"E{i}" for i in range(27, 296)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
