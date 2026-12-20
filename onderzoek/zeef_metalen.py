@@ -613,6 +613,42 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
                 rs.append(np.mean(v))
             return np.polyfit(np.log(ns), np.log(rs), 1)[0]
         return twee(np.array([hurst(RR[i, -250:]) for i in range(4)]))
+    if naam in tuple(f"E{i}" for i in range(296, 302)):  # ronde E296 tot en met E301: marktstructuur (absorptieverhouding, turbulentie) en voorlopers tussen metalen
+        x = RR[:, -250:]
+        def turb(t, n=250):  # Mahalanobis-afstand van de dagrendementen op dag t tot de verdeling van de n dagen ervoor (Kritzman en Li)
+            ref = RR[:, t - n : t]
+            d = RR[:, t] - ref.mean(1)
+            return float(d @ np.linalg.solve(np.cov(ref), d))
+        def absorptie(blok):  # aandeel van de variantie in de grootste eigenwaarde
+            ev = np.linalg.eigvalsh(np.cov(blok))
+            return ev[-1] / ev.sum()
+        if naam == "E296":  # absorptieverhouding over 63 dagen hoger dan over 250 dagen: gelijk gewicht maal 0,75
+            return np.full(4, 0.25) * (0.75 if absorptie(x[:, -63:]) > absorptie(x) else 1.0)
+        if naam == "E297":  # absorptieverhouding over 21 dagen min die over 126 dagen groter dan 0,1: gelijk gewicht maal 0,75
+            return np.full(4, 0.25) * (0.75 if absorptie(x[:, -21:]) - absorptie(x[:, -126:]) > 0.1 else 1.0)
+        n_ = RR.shape[1]
+        if naam == "E298":  # turbulentie: gemiddelde Mahalanobis-afstand over de laatste 10 dagen (tegen 120 dagen ervoor) boven 2 maal het aantal metalen: maal 0,75
+            m = np.mean([turb(n_ - 1 - k, 120) for k in range(10)])
+            return np.full(4, 0.25) * (0.75 if m > 8 else 1.0)
+        if naam == "E299":  # turbulentie zonder samenhang-deel: alleen de 20 dagen; boven het 80e percentiel van de afgelopen 120 dagen: maal 0,75
+            reeks = np.array([turb(n_ - 1 - k, 120) for k in range(120)])[::-1]
+            gem = np.convolve(reeks, np.ones(20) / 20, mode="valid")
+            return np.full(4, 0.25) * (0.75 if gem[-1] > np.percentile(gem, 80) else 1.0)
+        if naam == "E300":  # voorlopers: per metaal de som van de correlaties van zijn dagrendement met het rendement van de andere drie de dag erna (250 dagen); het metaal dat het meest gevolgd wordt telt niet, de twee metalen die het sterkst volgen op het gisteren van de anderen en wier voorlopers gisteren stegen 0,35
+            score = np.zeros(4)
+            for i in range(4):
+                for j in range(4):
+                    if i != j:
+                        c = np.corrcoef(x[j, :-1], x[i, 1:])[0, 1]
+                        score[i] += c * RR[j, -1]
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        # E301: korte turbulentie per metaal: |dagrendement| van de laatste 5 dagen gedeeld door de beweeglijkheid over 250 dagen; de twee rustigste 0,35
+        z = np.abs(RR[:, -5:]).mean(1) / x.std(1)
+        w = np.full(4, 0.15)
+        w[np.argsort(z, kind="stable")[:2]] = 0.35
+        return w
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -1008,7 +1044,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 296)):
+    if naam in tuple(f"E{i}" for i in range(27, 302)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
