@@ -27,8 +27,542 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from halal_ebt import laders, papier  # noqa: E402
 
 KOSTEN, VERSIES, HOOGUIT = 0.002, 199, 9
+BEHOUD = float(os.environ.get("BEHOUD", "1.0"))  # rendement minstens zoveel van het mandje; 0,75 tot 2026-12-17 21:22 UTC, daarna 1,0 (Mohamed)
 NAMEN = papier.NAMEN
+DAGELIJKS = {"D1": "E17", "D2": "E18", "D3": "E19", "D4": "E20", "D5": "E21", "D6": "E36", "D7": "E33", "D8": "E11", "D9": "E26", "D10": "E16"}  # dezelfde tekst, elke handelsdag
 _NOOD: dict[str, bool] = {}  # E2: welke metalen door de noodrem uit staan
+
+COMBI = {  # naam: (soort, onderdelen)
+    "E47": ("vol", ["E37"]), "E48": ("vol", ["E42"]), "E49": ("vol", ["E45"]),
+    "E67": ("gem", ["E37", "E42"]), "E68": ("gem", ["E37", "E27"]), "E69": ("gem", ["E37", "E29"]),
+    "E70": ("gem", ["E37", "E33"]), "E71": ("gem", ["E42", "E45"]), "E72": ("gem", ["E37", "E42", "E45", "E46"]),
+    "E73": ("gem", ["E45", "E46"]), "E74": ("gem", ["E27", "E46"]), "E75": ("gem", ["E37", "E45", "E29"]),
+    "E76": ("gem", ["E37", "E42", "E27", "E29"]),
+    "E77": ("gembreedte", ["E37", "E33"], 3, 0.75), "E78": ("gembreedte", ["E37", "E42", "E45", "E46"], 3, 0.75),
+    "E79": ("gembreedte", ["E42", "E45"], 3, 0.75), "E80": ("gembreedte", ["E37", "E27"], 3, 0.75),
+    "E81": ("gembreedte", ["E37", "E42"], 3, 0.75), "E82": ("gembreedte", ["E37", "E33"], 2, 0.5),
+    "E83": ("gembreedte", ["E37", "E42", "E45", "E46"], 2, 0.5), "E84": ("gembreedte", ["E42", "E45"], 2, 0.5),
+    "E85": ("gemrem", ["E37", "E33"], 0.15, 0.75), "E86": ("gemrem", ["E37", "E42", "E45", "E46"], 0.15, 0.75),
+    "E127": ("gem", ["E120", "E125"]), "E128": ("gem", ["E119", "E120", "E125"]),
+    "E129": ("gembreedte", ["E125"], 3, 0.75), "E130": ("gembreedte", ["E120"], 3, 0.75),
+    "E131": ("gemrem", ["E125"], 0.15, 0.75), "E132": ("gemrem", ["E120"], 0.15, 0.75),
+    "E133": ("gem", ["E125", "E111"]), "E134": ("gem", ["E120", "E111"]),
+    "E135": ("gembreedte", ["E120", "E125"], 3, 0.75), "E136": ("vol", ["E125"]),
+    "E137": ("gembreedte", ["E125"], 4, 0.75), "E138": ("gembreedte", ["E125"], 3, 0.5),
+    "E139": ("gemrem", ["E129"], 0.15, 0.75), "E140": ("gembreedte", ["E133"], 3, 0.75),
+    "E141": ("gembreedte", ["E136"], 3, 0.75), "E142": ("gembreedte", ["E119"], 3, 0.75),
+    "E143": ("gembreedte", ["E111"], 3, 0.75), "E144": ("gembreedte", ["E123"], 3, 0.75),
+    "E145": ("gembreedte", ["E121"], 3, 0.75), "E146": ("gembreedte", ["E107"], 3, 0.75),
+    "E163": ("gembreedte", ["E125", "E111", "E120"], 3, 0.75), "E164": ("gembreedte", ["E120", "E111"], 3, 0.75),
+    "E165": ("gembreedte", ["E125", "E150"], 3, 0.75), "E166": ("gem", ["E150", "E125"]),
+    "E168": ("gembreedte", ["E150"], 3, 0.75), "E169": ("gem", ["E150", "E111"]),
+    "E170": ("gem", ["E150", "E120"]), "E171": ("gembreedte", ["E150", "E120"], 3, 0.75),
+    "E172": ("gem", ["E150", "E125", "E120"]), "E173": ("vol", ["E150"]),
+    "E174": ("gembreedte", ["E166"], 3, 0.75), "E175": ("gemrem", ["E166"], 0.15, 0.75),
+    "E176": ("gem", ["E150", "E119"]),
+    "E227": ("gembreedte", ["E222"], 3, 0.75), "E228": ("gembreedte", ["E224"], 3, 0.75),
+    "E229": ("gembreedte", ["E225"], 3, 0.75), "E230": ("gembreedte", ["E226"], 3, 0.75),
+    "E231": ("gembreedte", ["E223"], 3, 0.75), "E232": ("gembreedte", ["E217"], 3, 0.75),
+    "E233": ("gembreedte", ["E221"], 3, 0.75), "E234": ("gembreedte", ["E152"], 3, 0.75),
+    "E235": ("gembreedte", ["E154"], 3, 0.75), "E236": ("gembreedte", ["E204"], 3, 0.75),
+    "E97": ("gembreedte", ["E94"], 3, 0.75), "E98": ("gembreedte", ["E94"], 2, 0.5),
+    "E99": ("gem", ["E94", "E37"]), "E100": ("gem", ["E94", "E46"]), "E101": ("gem", ["E94", "E27"]),
+    "E102": ("vol", ["E94"]), "E103": ("gem", ["E94", "E42", "E45"]), "E106": ("gemrem", ["E94"], 0.15, 0.75),
+    "E50": ("gem", ["E37", "E45"]), "E51": ("gem", ["E37", "E42", "E45"]),
+    "E52": ("breedte", ["E37"]), "E53": ("gem", ["E37", "E46"]), "E54": ("gem", ["E42", "E46"]),
+    "E55": ("gem", ["E37", "E40", "E46"]), "E56": ("rem", ["E37"]),
+}
+
+ROBUUST = {  # naam: (basis, terugblik reversal, breedte-gemiddelde, minimaal boven, factor, hoog, laag); E52 = (E37, 21, 63, 3, 0.5, 0.35, 0.15)
+    "E57": ("E37", 42, 63, 3, 0.5, 0.35, 0.15), "E58": ("E37", 10, 63, 3, 0.5, 0.35, 0.15),
+    "E59": ("E37", 21, 126, 3, 0.5, 0.35, 0.15), "E60": ("E37", 21, 42, 3, 0.5, 0.35, 0.15),
+    "E61": ("E37", 21, 63, 2, 0.5, 0.35, 0.15), "E62": ("E37", 21, 63, 3, 0.25, 0.35, 0.15),
+    "E63": ("E37", 21, 63, 3, 0.5, 0.30, 0.20), "E64": ("E37", 21, 63, 3, 0.5, 0.40, 0.10),
+    "E65": ("E42", 21, 63, 3, 0.5, 0.35, 0.15), "E66": ("E45", 21, 63, 3, 0.5, 0.35, 0.15),
+}
+
+
+def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
+    """Gewichten (4,) voor E27 tot en met E36. H (4, dagen) koersen, RR (4, dagen-1) dagrendementen, oud naar nieuw,
+    metalen in de volgorde van NAMEN (goud, zilver, platina, palladium)."""
+    mom = H[:, -22] / H[:, -252]  # 12-1 momentum
+    if naam in ("E104", "E105"):  # omkering over 126 resp. 42 dagen: de twee metalen met de laagste koersverandering 0,35, de twee andere 0,15
+        dagen = 126 if naam == "E104" else 42
+        w = np.full(4, 0.15)
+        w[np.argsort(H[:, -1] / H[:, -1 - dagen] - 1)[:2]] = 0.35
+        return w
+    if naam in ("E87", "E88", "E89", "E90", "E91", "E92", "E93", "E94", "E95", "E96"):
+        r21 = H[:, -1] / H[:, -22] - 1
+        hoog, laag = 0.35, 0.15
+        w = np.full(4, laag)
+        if naam == "E87":  # achterblijvers: de twee metalen die het meest achterblijven bij goud over 63 dagen
+            r63 = H[:, -1] / H[:, -64] - 1
+            ach = r63[0] - r63
+            ach[0] = -np.inf
+            w[np.argsort(-ach)[:2]] = hoog
+        elif naam == "E88":  # omkering gecorrigeerd voor beweeglijkheid: koersverandering 21 dagen gedeeld door standaardafwijking 63 dagen
+            z = r21 / RR[:, -63:].std(1)
+            w[np.argsort(z)[:2]] = hoog
+        elif naam == "E89":  # omkering op de val vanaf het hoogste slot van de laatste 21 dagen
+            val = H[:, -1] / H[:, -21:].max(1) - 1
+            w[np.argsort(val)[:2]] = hoog
+        elif naam == "E90":  # rang op omkering plus rang op 12-1 momentum, de twee beste samen
+            rang_om = np.argsort(np.argsort(r21))  # laagste verandering krijgt rang 0
+            rang_mo = np.argsort(np.argsort(-mom))  # hoogste momentum krijgt rang 0
+            w[np.argsort(rang_om + rang_mo, kind="stable")[:2]] = hoog
+        elif naam == "E91":  # negatieve autocorrelatie (dagrendementen, 252 dagen, vertraging 1): de twee laagste
+            x = RR[:, -252:]
+            ac = np.array([np.corrcoef(x[i, 1:], x[i, :-1])[0, 1] for i in range(4)])
+            w[np.argsort(ac)[:2]] = hoog
+        elif naam == "E92":  # omkering gecorrigeerd voor de markt: koersverandering 21 dagen min mandje-index over 21 dagen
+            m = np.cumprod(1 + RR[:, -21:].mean(0))[-1] - 1
+            w[np.argsort(r21 - m)[:2]] = hoog
+        elif naam == "E93":  # omkering over 5 dagen
+            w[np.argsort(H[:, -1] / H[:, -6] - 1)[:2]] = hoog
+        elif naam == "E94":  # omkering over 63 dagen
+            w[np.argsort(H[:, -1] / H[:, -64] - 1)[:2]] = hoog
+        elif naam == "E95":  # omkering alleen als de spreiding tussen de vier 21-daagse veranderingen boven 2 procent ligt, anders gelijk gewicht
+            if r21.std() > 0.02:
+                w[np.argsort(r21)[:2]] = hoog
+            else:
+                w = np.full(4, 0.25)
+        else:  # E96: omkering maal omgekeerde beweeglijkheid
+            w[np.argsort(r21)[:2]] = hoog
+            w = w / RR[:, -126:].std(1)
+        return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(107, 117)):  # ronde E107 tot en met E116: risicofamilie (beweeglijkheid, val), geen omkering
+        vol = lambda d: RR[:, -d:].std(1)
+        niv = lambda d: np.cumprod(1 + RR[:, -d:].mean(0))
+        if naam == "E107":  # omgekeerde beweeglijkheid 63 dagen, samen 1
+            w = 1 / vol(63)
+        elif naam == "E108":  # idem 126 dagen
+            w = 1 / vol(126)
+        elif naam in ("E109", "E110"):  # doelbeweeglijkheid op het mandje (63 dagen), 15 resp. 10 procent per jaar, nooit meer dan 1
+            doel = 0.15 if naam == "E109" else 0.10
+            m = RR[:, -63:].mean(0).std() * np.sqrt(252)
+            return np.full(4, 0.25) * min(1.0, doel / m)
+        elif naam == "E111":  # de twee metalen met de laagste beweeglijkheid (63 dagen) 0,35, de twee andere 0,15
+            w = np.full(4, 0.15)
+            w[np.argsort(vol(63))[:2]] = 0.35
+        elif naam in ("E112", "E113"):  # val vanaf het hoogste slot van 252 dagen: diepste twee (E112) resp. minst diepe twee (E113) 0,35
+            val = H[:, -1] / H[:, -252:].max(1) - 1
+            w = np.full(4, 0.15)
+            w[np.argsort(val if naam == "E112" else -val)[:2]] = 0.35
+        elif naam == "E114":  # gelijk gewicht; staat het mandje meer dan 12 procent onder zijn top van 126 dagen, dan de helft
+            n = niv(126)
+            return np.full(4, 0.25) * (0.5 if n[-1] < 0.88 * n.max() else 1.0)
+        elif naam == "E115":  # de twee metalen met de kleinste zwaarste dagdaling in 126 dagen 0,35, de twee andere 0,15
+            w = np.full(4, 0.15)
+            w[np.argsort(-RR[:, -126:].min(1))[:2]] = 0.35
+        else:  # E116: omgekeerde beweeglijkheid (63 dagen) maal gelijk gewicht-rem: helft als de beweeglijkheid van het mandje boven zijn 252-daags mediaan ligt
+            w = 1 / vol(63)
+            w = w / w.sum()
+            m = np.array([RR[:, i - 21:i].mean(0).std() for i in range(21, RR.shape[1] + 1)])
+            return w * (0.5 if m[-1] > np.median(m) else 1.0)
+        return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(117, 127)):  # ronde E117 tot en met E126: verhoudingen, scheefheid, correlatie, gemengd
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        r252 = H[:, -1] / H[:, -252] - 1
+        if naam == "E117":  # verhouding goud/zilver boven zijn mediaan van 252 dagen: zilver 0,35 en goud 0,15; anders omgekeerd
+            q = H[0] / H[1]
+            w = np.full(4, 0.25)
+            w[:2] = (0.15, 0.35) if q[-1] > np.median(q) else (0.35, 0.15)
+        elif naam == "E118":  # idem voor platina/palladium
+            q = H[2] / H[3]
+            w = np.full(4, 0.25)
+            w[2:] = (0.15, 0.35) if q[-1] > np.median(q) else (0.35, 0.15)
+        elif naam == "E119":  # risicogecorrigeerde 252-daagse koersverandering: de twee hoogste 0,35
+            w = kant(np.argsort(-r252 / RR[:, -252:].std(1))[:2])
+        elif naam == "E120":  # laagste scheefheid van de dagrendementen (252 dagen): de twee laagste 0,35
+            x = RR[:, -252:]
+            sk = ((x - x.mean(1, keepdims=True)) ** 3).mean(1) / x.std(1) ** 3
+            w = kant(np.argsort(sk)[:2])
+        elif naam == "E121":  # minst gecorreleerd met de rest (126 dagen): de twee laagste 0,35
+            c = np.corrcoef(RR[:, -126:])
+            w = kant(np.argsort((c.sum(1) - 1) / 3)[:2])
+        elif naam == "E122":  # omgekeerde diepste val binnen 252 dagen, samen 1
+            niv = H[:, -252:] / np.maximum.accumulate(H[:, -252:], axis=1)
+            w = 1 / (1 - niv.min(1) + 0.02)
+        elif naam == "E123":  # korte beweeglijkheid (21 dagen) gedeeld door lange (252): de twee laagste verhoudingen 0,35
+            w = kant(np.argsort(RR[:, -21:].std(1) / RR[:, -252:].std(1))[:2])
+        elif naam == "E124":  # beweeglijkheid van het mandje (21 dagen) onder zijn 25e percentiel van 252 dagen: volledig, anders 0,8
+            m = np.array([RR[:, i - 21:i].mean(0).std() for i in range(21, RR.shape[1] + 1)])
+            return np.full(4, 0.25) * (1.0 if m[-1] < np.percentile(m, 25) else 0.8)
+        elif naam == "E125":  # de twee metalen met het kleinste verschil tussen 63- en 252-daagse koersverandering 0,35
+            w = kant(np.argsort(np.abs((H[:, -1] / H[:, -64] - 1) - r252 / 4))[:2])
+        else:  # E126: vaste gewichten, goud 0,4 en de rest 0,2
+            return np.array([0.4, 0.2, 0.2, 0.2])
+        return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(147, 157)):  # ronde E147 tot en met E156: continue weging en neerwaartse beweeglijkheid
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        r252 = H[:, -1] / H[:, -252] - 1
+        d = np.abs((H[:, -1] / H[:, -64] - 1) - r252 / 4)
+        neer = lambda n: np.sqrt((np.minimum(RR[:, -n:], 0) ** 2).mean(1))
+        if naam in ("E147", "E148"):  # gewicht omgekeerd evenredig met (verschil 63-daagse en kwart van 252-daagse verandering + 0,02 resp. 0,05)
+            w = 1 / (d + (0.02 if naam == "E147" else 0.05))
+        elif naam == "E150":  # de twee metalen met de kleinste diepste val in 126 dagen 0,35
+            niv = H[:, -126:] / np.maximum.accumulate(H[:, -126:], axis=1)
+            w = kant(np.argsort(-niv.min(1))[:2])
+        elif naam == "E151":  # 63-daagse verandering gedeeld door neerwaartse beweeglijkheid: de twee hoogste 0,35
+            w = kant(np.argsort(-(H[:, -1] / H[:, -64] - 1) / neer(63))[:2])
+        elif naam == "E152":  # de twee metalen met de laagste neerwaartse beweeglijkheid (126 dagen) 0,35
+            w = kant(np.argsort(neer(126))[:2])
+        elif naam == "E153":  # omgekeerde neerwaartse beweeglijkheid (126 dagen)
+            w = 1 / neer(126)
+        elif naam == "E154":  # laagste welving (kurtosis) van de dagrendementen, 252 dagen: de twee laagste 0,35
+            x = RR[:, -252:]
+            ku = ((x - x.mean(1, keepdims=True)) ** 4).mean(1) / x.std(1) ** 4
+            w = kant(np.argsort(ku)[:2])
+        elif naam == "E155":  # kleinste verhouding tussen de spanwijdte van 21 en van 252 dagen: de twee laagste 0,35
+            sp = lambda n: H[:, -n:].max(1) / H[:, -n:].min(1) - 1
+            w = kant(np.argsort(sp(21) / sp(252))[:2])
+        elif naam == "E156":  # het metaal met de hoogste beweeglijkheid (63 dagen) krijgt 0, de andere drie 1/3
+            w = np.ones(4)
+            w[np.argmax(RR[:, -63:].std(1))] = 0.0
+        else:  # E149: E147 met breedterem 3 van 4 maal 0,75
+            w = 1 / (d + 0.02)
+            w = w / w.sum()
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return w * (1.0 if boven >= 3 else 0.75)
+        return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(157, 163)):  # ronde E157 tot en met E166: lange omkering en samengestelde rangen
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        rang = lambda x: np.argsort(np.argsort(x))
+        d = np.abs((H[:, -1] / H[:, -64] - 1) - (H[:, -1] / H[:, -252] - 1) / 4)
+        sk = lambda x: ((x - x.mean(1, keepdims=True)) ** 3).mean(1) / x.std(1) ** 3
+        if naam in ("E157", "E158"):  # koers gedeeld door 252-daags gemiddelde: de twee laagste (E157) resp. hoogste (E158) 0,35
+            q = H[:, -1] / H[:, -252:].mean(1)
+            w = kant(np.argsort(q if naam == "E157" else -q)[:2])
+        elif naam == "E159":  # laagste correlatie met het mandje over 63 dagen: de twee laagste 0,35
+            m = RR[:, -63:].mean(0)
+            w = kant(np.argsort([np.corrcoef(RR[i, -63:], m)[0, 1] for i in range(4)])[:2])
+        elif naam == "E160":  # som van rangen: lage beweeglijkheid 63 dagen, lage neerwaartse beweeglijkheid 126 dagen, lage scheefheid 252 dagen
+            neer = np.sqrt((np.minimum(RR[:, -126:], 0) ** 2).mean(1))
+            w = kant(np.argsort(rang(RR[:, -63:].std(1)) + rang(neer) + rang(sk(RR[:, -252:])), kind="stable")[:2])
+        elif naam == "E161":  # som van rangen: kleine afwijking van E125 en lage beweeglijkheid 63 dagen
+            w = kant(np.argsort(rang(d) + rang(RR[:, -63:].std(1)), kind="stable")[:2])
+        else:  # E162: som van rangen: kleine afwijking van E125 en lage scheefheid 252 dagen
+            w = kant(np.argsort(rang(d) + rang(sk(RR[:, -252:])), kind="stable")[:2])
+        return w / w.sum()
+    if naam == "E167":  # omgekeerd evenredig met het kwadraat van de beweeglijkheid over 63 dagen, samen 1
+        w = 1 / RR[:, -63:].std(1) ** 2
+        return w / w.sum()
+    if naam in tuple(f"E{i}" for i in range(177, 187)):  # ronde E177 tot en met E186: belegde deel stapsgewijs naar de breedte van de markt
+        boven = lambda n: sum(H[i, -1] > H[i, -n:].mean() for i in range(4))
+        if naam in ("E177", "E178", "E179"):  # gelijk gewicht maal (0,5 + 0,5 maal aandeel metalen boven hun gemiddelde van 63, 126 resp. 252 dagen)
+            n = {"E177": 63, "E178": 126, "E179": 252}[naam]
+            return np.full(4, 0.25) * (0.5 + 0.5 * boven(n) / 4)
+        if naam == "E180":  # gelijk gewicht maal (0,75 + 0,25 maal aandeel boven 21-daags gemiddelde)
+            return np.full(4, 0.25) * (0.75 + 0.25 * boven(21) / 4)
+        if naam == "E181":  # E125 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
+            return nieuw_w("E125", H, RR) * (0.5 + 0.5 * boven(63) / 4)
+        if naam == "E182":  # E150 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
+            return nieuw_w("E150", H, RR) * (0.5 + 0.5 * boven(63) / 4)
+        if naam == "E183":  # gelijk gewicht maal (1 min 0,25 maal aantal metalen dat in 21 dagen meer dan 5 procent daalde)
+            slecht = sum(H[i, -1] / H[i, -22] - 1 < -0.05 for i in range(4))
+            return np.full(4, 0.25) * (1 - 0.25 * slecht)
+        if naam == "E184":  # gelijk gewicht; 0,6 als het mandje in 63 dagen daalde, anders 1
+            m = np.cumprod(1 + RR[:, -63:].mean(0))[-1]
+            return np.full(4, 0.25) * (0.6 if m < 1 else 1.0)
+        if naam == "E185":  # E111 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
+            return nieuw_w("E111", H, RR) * (0.5 + 0.5 * boven(63) / 4)
+        if naam == "E186":  # E120 maal (0,5 + 0,5 maal aandeel boven 63-daags gemiddelde)
+            return nieuw_w("E120", H, RR) * (0.5 + 0.5 * boven(63) / 4)
+    if naam in tuple(f"E{i}" for i in range(187, 197)):  # ronde E187 tot en met E196: de trapsgewijze rem van E182 met andere instellingen en basisregels
+        def trap(w, n, laag):
+            boven = sum(H[i, -1] > H[i, -n:].mean() for i in range(4))
+            return w * (laag + (1 - laag) * boven / 4)
+        if naam == "E187":
+            return trap(nieuw_w("E150", H, RR), 126, 0.5)
+        if naam == "E188":
+            return trap(nieuw_w("E150", H, RR), 21, 0.5)
+        if naam == "E189":
+            return trap(nieuw_w("E150", H, RR), 63, 0.25)
+        if naam == "E190":
+            return trap(nieuw_w("E150", H, RR), 63, 0.75)
+        if naam == "E191":
+            return trap(nieuw_w("E166", H, RR), 63, 0.5)
+        if naam == "E192":
+            return trap(nieuw_w("E111", H, RR), 126, 0.5)
+        if naam == "E193":
+            return trap(nieuw_w("E170", H, RR), 63, 0.5)
+        if naam == "E194":
+            return trap(nieuw_w("E173", H, RR), 63, 0.5)
+        if naam == "E195":  # E182 met bovendien de valrem van E175 (mandje meer dan 15 procent onder zijn top van 252 dagen: maal 0,75)
+            niv = np.cumprod(1 + RR[:, -252:].mean(0))
+            return trap(nieuw_w("E150", H, RR), 63, 0.5) * (0.75 if niv[-1] < 0.85 * niv.max() else 1.0)
+        # E196: E150 maal (0,5 plus 0,5 maal het aandeel metalen met een positieve 21-daagse koersverandering)
+        pos = sum(H[i, -1] > H[i, -22] for i in range(4))
+        return nieuw_w("E150", H, RR) * (0.5 + 0.5 * pos / 4)
+    if naam in tuple(f"E{i}" for i in range(197, 207)):  # ronde E197 tot en met E206: dagpatronen (aandeel stijgdagen, autocorrelatie, gemiddelde dagbeweging)
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        stijg = lambda n: (RR[:, -n:] > 0).mean(1)
+        if naam == "E197":  # vaste belegging 0,8 gelijk gewicht (controle op de waarde van beleggen met rest contant)
+            return np.full(4, 0.2)
+        if naam == "E198":  # de twee metalen met het hoogste aandeel stijgdagen (126 dagen) 0,35
+            return kant(np.argsort(-stijg(126))[:2]) / 1.0
+        if naam == "E199":  # de twee metalen met het laagste aandeel stijgdagen (126 dagen) 0,35
+            return kant(np.argsort(stijg(126))[:2]) / 1.0
+        if naam == "E200":  # laagste verhouding tussen beweeglijkheid van 21 en van 63 dagen: de twee laagste 0,35
+            return kant(np.argsort(RR[:, -21:].std(1) / RR[:, -63:].std(1))[:2]) / 1.0
+        if naam == "E201":  # hoogste autocorrelatie (126 dagen, vertraging 1): de twee hoogste 0,35
+            x = RR[:, -126:]
+            ac = np.array([np.corrcoef(x[i, 1:], x[i, :-1])[0, 1] for i in range(4)])
+            return kant(np.argsort(-ac)[:2]) / 1.0
+        if naam == "E202":  # omgekeerde gemiddelde absolute dagbeweging (63 dagen), samen 1
+            w = 1 / np.abs(RR[:, -63:]).mean(1)
+            return w / w.sum()
+        if naam == "E203":  # de twee metalen met het kleinste verschil tussen het gemiddelde en de mediaan van de dagrendementen (126 dagen) 0,35
+            x = RR[:, -126:]
+            return kant(np.argsort(np.abs(x.mean(1) - np.median(x, axis=1)) / x.std(1))[:2]) / 1.0
+        if naam == "E204":  # de twee metalen met de kleinste diepste val binnen 252 dagen 0,35
+            niv = H[:, -252:] / np.maximum.accumulate(H[:, -252:], axis=1)
+            return kant(np.argsort(-niv.min(1))[:2]) / 1.0
+        if naam == "E205":  # E150 met een ruimere kanteling: 0,4 en 0,1
+            niv = H[:, -126:] / np.maximum.accumulate(H[:, -126:], axis=1)
+            w = np.full(4, 0.1)
+            w[np.argsort(-niv.min(1))[:2]] = 0.4
+            return w
+        # E206: de twee metalen met het kleinste verschil tussen laagste en hoogste maandrendement (6 maanden van 21 dagen) 0,35
+        m = np.array([[H[i, -1 - 21 * b] / H[i, -22 - 21 * b] - 1 for b in range(6)] for i in range(4)])
+        return kant(np.argsort(m.max(1) - m.min(1))[:2]) / 1.0
+    if naam in tuple(f"E{i}" for i in range(207, 217)):  # ronde E207 tot en met E216: E150 met sterkere kanteling (hoog/laag) en remmen
+        def kanteling(hoog, laag, n=126):
+            niv = H[:, -n:] / np.maximum.accumulate(H[:, -n:], axis=1)
+            w = np.full(4, laag)
+            w[np.argsort(-niv.min(1))[:2]] = hoog
+            return w
+        def trap(w, n, ondergrens):
+            boven = sum(H[i, -1] > H[i, -n:].mean() for i in range(4))
+            return w * (ondergrens + (1 - ondergrens) * boven / 4)
+        boven3 = sum(H[i, -1] > H[i, -63:].mean() for i in range(4)) >= 3
+        if naam == "E207":
+            return kanteling(0.45, 0.05)
+        if naam == "E208":
+            return kanteling(0.5, 0.0)
+        if naam == "E209":
+            return trap(kanteling(0.4, 0.1), 63, 0.5)
+        if naam == "E210":
+            return trap(kanteling(0.4, 0.1), 63, 0.75)
+        if naam == "E211":
+            return kanteling(0.4, 0.1) * (1.0 if boven3 else 0.75)
+        if naam == "E212":
+            return trap(kanteling(0.4, 0.1), 126, 0.75)
+        if naam == "E213":
+            return kanteling(0.4, 0.1, 252)
+        if naam == "E214":
+            niv = np.cumprod(1 + RR[:, -252:].mean(0))
+            return kanteling(0.4, 0.1) * (0.75 if niv[-1] < 0.85 * niv.max() else 1.0)
+        if naam == "E215":
+            return trap(kanteling(0.5, 0.0), 63, 0.75)
+        return kanteling(0.5, 0.0) * (1.0 if boven3 else 0.75)
+    if naam in tuple(f"E{i}" for i in range(217, 227)):  # ronde E217 tot en met E226: paren, vertraagde rangen, rangsommen over horizons
+        kant = lambda k: (lambda w: (w.__setitem__(np.asarray(k), 0.35), w)[1])(np.full(4, 0.15))
+        rang = lambda x: np.argsort(np.argsort(x))
+        r = lambda n: H[:, -1] / H[:, -1 - n] - 1
+        par = {"E217": (0, 2), "E218": (0, 3), "E219": (1, 3), "E220": (1, 2)}
+        if naam in par:  # verhouding van twee metalen boven haar mediaan van 252 dagen: het tweede metaal 0,35 en het eerste 0,15, anders omgekeerd; de andere twee 0,25
+            a, b = par[naam]
+            q = H[a] / H[b]
+            w = np.full(4, 0.25)
+            w[a], w[b] = (0.15, 0.35) if q[-1] > np.median(q) else (0.35, 0.15)
+            return w / w.sum()
+        if naam == "E221":  # de twee metalen met de laagste 63-daagse verandering van drie maanden geleden (dag -64 tot -127) 0,35
+            return kant(np.argsort(H[:, -64] / H[:, -127] - 1)[:2]) / 1.0
+        if naam == "E222":  # de twee metalen met de laagste beweeglijkheid over 252 dagen 0,35
+            return kant(np.argsort(RR[:, -252:].std(1))[:2]) / 1.0
+        if naam == "E223":  # gewicht evenredig met max(0,01; 252-daagse verandering gedeeld door beweeglijkheid)
+            w = np.maximum(0.01, r(252) / RR[:, -252:].std(1))
+            return w / w.sum()
+        if naam == "E224":  # dip in een stijgende markt: rang van 252-daagse verandering (hoog goed) min rang van 21-daagse (laag goed): de twee hoogste 0,35
+            return kant(np.argsort(-(rang(r(252)) - rang(r(21))), kind="stable")[:2]) / 1.0
+        if naam == "E225":  # idem met 63 dagen in plaats van 21
+            return kant(np.argsort(-(rang(r(252)) - rang(r(63))), kind="stable")[:2]) / 1.0
+        # E226: gemiddelde rang over de verandering van 21, 63, 126 en 252 dagen: de twee hoogste 0,35
+        return kant(np.argsort(-sum(rang(r(n)) for n in (21, 63, 126, 252)), kind="stable")[:2]) / 1.0
+    if naam in tuple(f"E{i}" for i in range(237, 247)):  # ronde E237 tot en met E246: de drawdown-keuze van E216 met andere vensters en andere maten
+        boven3 = sum(H[i, -1] > H[i, -63:].mean() for i in range(4)) >= 3
+        rem = 1.0 if boven3 else 0.75
+        def dd(n):
+            return H[:, -n:] / np.maximum.accumulate(H[:, -n:], axis=1)
+        def twee(score):  # de twee metalen met de hoogste score krijgen 0,5 elk
+            w = np.zeros(4)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.5
+            return w
+        vensters = {"E237": 63, "E238": 189, "E239": 252, "E240": 84}
+        if naam in vensters:
+            return twee(dd(vensters[naam]).min(1)) * rem
+        if naam == "E241":  # huidige val vanaf het hoogste slot van 126 dagen (kleinste val beste)
+            return twee(H[:, -1] / H[:, -126:].max(1)) * rem
+        if naam == "E242":  # ulcerindex: wortel van het gemiddelde kwadraat van de val over 126 dagen (kleinste beste)
+            return twee(-np.sqrt(((1 - dd(126)) ** 2).mean(1))) * rem
+        if naam == "E243":  # aandeel dagen binnen 5 procent van het hoogste slot over 126 dagen (hoogste beste)
+            return twee((dd(126) >= 0.95).mean(1)) * rem
+        if naam == "E244":  # E182 met venster 252
+            niv = dd(252)
+            w = np.full(4, 0.15)
+            w[np.argsort(-niv.min(1))[:2]] = 0.35
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return w * (0.5 + 0.5 * boven / 4)
+        if naam == "E245":  # de drie metalen met de kleinste diepste val 126 dagen 1/3 elk, met breedterem
+            w = np.zeros(4)
+            w[np.argsort(-dd(126).min(1), kind="stable")[:3]] = 1 / 3
+            return w * rem
+        return twee(dd(126).min(1))  # E246: E216 zonder breedterem
+    if naam in tuple(f"E{i}" for i in range(247, 257)):  # ronde E247 tot en met E256: samenstellingen met de ulcerindex en de val-rang
+        boven3 = sum(H[i, -1] > H[i, -63:].mean() for i in range(4)) >= 3
+        rem = 1.0 if boven3 else 0.75
+        rang = lambda x: np.argsort(np.argsort(x))
+        def dd(n):
+            return H[:, -n:] / np.maximum.accumulate(H[:, -n:], axis=1)
+        ulcer = lambda n: np.sqrt(((1 - dd(n)) ** 2).mean(1))
+        sk = lambda x: ((x - x.mean(1, keepdims=True)) ** 3).mean(1) / x.std(1) ** 3
+        def twee(score, hoog=0.5, laag=0.0):  # de twee metalen met de hoogste score
+            w = np.full(4, laag)
+            w[np.argsort(-score, kind="stable")[:2]] = hoog
+            return w
+        if naam == "E247":  # som van rangen: kleinste diepste val 126 en laagste beweeglijkheid 63
+            return twee(-(rang(-dd(126).min(1)) + rang(RR[:, -63:].std(1)))) * rem
+        if naam == "E248":  # som van rangen: kleinste diepste val 126 en laagste scheefheid 252
+            return twee(-(rang(-dd(126).min(1)) + rang(sk(RR[:, -252:])))) * rem
+        if naam == "E249":
+            return twee(-ulcer(252)) * rem
+        if naam == "E250":
+            return twee(-ulcer(63)) * rem
+        if naam == "E251":
+            return twee(-ulcer(189)) * rem
+        if naam == "E252":  # de drie metalen met de kleinste ulcerindex 126, 1/3 elk
+            w = np.zeros(4)
+            w[np.argsort(ulcer(126), kind="stable")[:3]] = 1 / 3
+            return w * rem
+        if naam == "E253":  # ulcerindex 126, kanteling 0,35/0,15 met trapsgewijze rem
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return twee(-ulcer(126), 0.35, 0.15) * (0.5 + 0.5 * boven / 4)
+        if naam == "E254":  # ulcerindex 126 zonder rem
+            return twee(-ulcer(126))
+        if naam == "E255":  # ulcerindex 126 met breedterem en valrem
+            niv = np.cumprod(1 + RR[:, -252:].mean(0))
+            return twee(-ulcer(126)) * rem * (0.75 if niv[-1] < 0.85 * niv.max() else 1.0)
+        return twee(-(rang(-dd(126).min(1)) + rang(ulcer(126)))) * rem  # E256: som van rangen van diepste val en ulcerindex 126
+    if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
+        basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
+        if basis == "E37":
+            r = H[:, -1] / H[:, -1 - terug] - 1
+            w = np.full(4, laag)
+            w[np.argsort(r)[:2]] = hoog
+        else:
+            w = nieuw_w(basis, H, RR)
+        boven = sum(H[i, -1] > H[i, -ma:].mean() for i in range(4))
+        return w * (1.0 if boven >= minimaal else factor)
+    if naam in COMBI:  # combinaties van eerdere regels (E47 tot en met E56)
+        soort, delen = COMBI[naam][0], COMBI[naam][1]
+        extra = COMBI[naam][2:]
+        ws = [nieuw_w(d, H, RR) for d in delen]
+        if soort == "vol":  # eerste regel maal omgekeerde beweeglijkheid (252 dagen), samen 1
+            w = ws[0] / RR[:, -252:].std(1)
+            return w / w.sum()
+        if soort == "gembreedte":  # gemiddelde, daarna vermenigvuldigd met de factor als minder dan het minimum aantal metalen boven het 63-daags gemiddelde staat
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return np.mean(ws, axis=0) * (1.0 if boven >= extra[0] else extra[1])
+        if soort == "gemrem":  # gemiddelde, daarna vermenigvuldigd met de factor als de mandje-index meer dan de drempel onder zijn top van 252 dagen staat
+            niv = np.cumprod(1 + RR[:, -252:].mean(0))
+            return np.mean(ws, axis=0) * (extra[1] if niv[-1] < (1 - extra[0]) * niv.max() else 1.0)
+        if soort == "gem":  # gemiddelde van de gewichten
+            return np.mean(ws, axis=0)
+        if soort == "breedte":  # halveren als minder dan 3 van de 4 metalen boven hun gemiddelde van 63 dagen staan
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return ws[0] * (1.0 if boven >= 3 else 0.5)
+        niv = np.cumprod(1 + RR[:, -252:].mean(0))  # "rem": halveren als de mandje-index >15 procent onder zijn top van 252 dagen staat
+        return ws[0] * (0.5 if niv[-1] < 0.85 * niv.max() else 1.0)
+    if naam in ("E37", "E38"):  # 1-maands omkering / 1-maands momentum: de twee zwakste resp. sterkste van de laatste 21 dagen
+        r21 = H[:, -1] / H[:, -22] - 1
+        w = np.full(4, 0.15)
+        w[np.argsort(r21 if naam == "E37" else -r21)[:2]] = 0.35
+        return w
+    if naam == "E39":  # scheefheid: de twee metalen met de hoogste scheefheid van de dagrendementen (252 dagen)
+        x = RR[:, -252:]
+        sk = ((x - x.mean(1, keepdims=True)) ** 3).mean(1) / x.std(1) ** 3
+        w = np.full(4, 0.15)
+        w[np.argsort(-sk)[:2]] = 0.35
+        return w
+    if naam == "E40":  # dikke staarten: het metaal met de hoogste kurtosis 0,1, de rest 0,3
+        x = RR[:, -252:]
+        ku = ((x - x.mean(1, keepdims=True)) ** 4).mean(1) / x.std(1) ** 4
+        w = np.full(4, 0.3)
+        w[np.argmax(ku)] = 0.1
+        return w
+    if naam == "E41":  # dicht bij het laagste slot van 252 dagen (binnen 10 procent): 0,125, anders 0,25
+        return np.array([0.125 if H[i, -1] < 1.1 * H[i, -252:].min() else 0.25 for i in range(4)])
+    if naam == "E42":  # smalste bandbreedte (hoogste slot gedeeld door laagste slot, 252 dagen): twee smalste 0,35
+        bw = H[:, -252:].max(1) / H[:, -252:].min(1)
+        w = np.full(4, 0.15)
+        w[np.argsort(bw)[:2]] = 0.35
+        return w
+    if naam == "E43":  # aandeel stijgende dagen over 252 dagen: de twee hoogste 0,35
+        aandeel = (RR[:, -252:] > 0).mean(1)
+        w = np.full(4, 0.15)
+        w[np.argsort(-aandeel)[:2]] = 0.35
+        return w
+    if naam == "E44":  # trendsterkte: t-waarde van de helling van de log-koers over 126 dagen boven 2: 0,25, anders 0,125
+        t = np.arange(126)
+        uit = []
+        for i in range(4):
+            y = np.log(H[i, -126:])
+            b = np.polyfit(t, y, 1)
+            res = y - np.polyval(b, t)
+            se = np.sqrt((res ** 2).sum() / 124 / ((t - t.mean()) ** 2).sum())
+            uit.append(0.25 if b[0] / se > 2 else 0.125)
+        return np.array(uit)
+    if naam == "E45":  # weinig gelijkloop met goud over 63 dagen (correlatie onder 0,5): gewicht 0,35, anders 0,15, daarna samen 1 genormeerd
+        c = np.corrcoef(RR[:, -63:])[0]
+        w = np.where(c < 0.5, 0.35, 0.15)
+        return w / w.sum()  # samen 1
+    if naam == "E46":  # omgekeerde bèta ten opzichte van de mandje-index (252 dagen), samen 1
+        m = RR[:, -252:].mean(0)
+        beta = np.array([np.cov(RR[i, -252:], m)[0, 1] / m.var(ddof=1) for i in range(4)])
+        w = 1 / np.clip(beta, 0.1, None)
+        return w / w.sum()
+    if naam == "E27":  # diversifier
+        c = np.corrcoef(RR[:, -252:])
+        gem = np.clip((c.sum(1) - 1) / 3, 0.05, None)
+        w = 1 / gem
+        return w / w.sum()
+    if naam == "E28":  # industrieel (platina, palladium) tegen monetair (goud, zilver)
+        r63 = H[:, -1] / H[:, -64] - 1
+        w = np.full(4, 0.15)
+        if r63[2:].mean() > r63[:2].mean():
+            w[2:] = 0.35
+        else:
+            w[:2] = 0.35
+        return w
+    if naam == "E29":
+        w = np.full(4, 0.2)
+        w[np.argmax(mom)] = 0.4
+        return w
+    if naam == "E30":
+        w = np.full(4, 0.25)
+        w[np.argmin(mom)] = 0.125
+        return w
+    if naam == "E31":
+        iv = 1 / RR[:, -126:].std(1)
+        return iv / iv.sum()
+    if naam == "E32":
+        niv = np.cumprod(1 + RR[:, -22:].mean(0))
+        return np.full(4, 0.25 if niv[-1] > 1 else 0.2)
+    if naam == "E33":
+        dicht = H[:, -252:][:, :].copy()
+        nabij = H[:, -1] / dicht.max(1)
+        w = np.full(4, 0.15)
+        w[np.argsort(-nabij)[:2]] = 0.35
+        return w
+    if naam == "E34":
+        onder = [H[i, -1] < H[i, -210:].mean() for i in (2, 3)]
+        return np.array([0.25, 0.25, 0.125, 0.125]) if all(onder) else np.full(4, 0.25)
+    if naam == "E35":
+        return np.array([0.125 if H[i, -1] < 0.9 * H[i, -63:].max() else 0.25 for i in range(4)])
+    # E36
+    boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+    return np.full(4, 0.25 if boven >= 3 else 0.125)
 
 
 def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
@@ -188,6 +722,10 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
+    if naam in tuple(f"E{i}" for i in range(27, 257)):
+        H = np.array([hist[n][-253:] for n in NAMEN])
+        w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
+        return {n: float(w[i]) for i, n in enumerate(NAMEN)}
     rend = {n: np.diff(hist[n]) / hist[n][:-1] for n in NAMEN}
     r = {n: list(rend[n]) for n in NAMEN}
     return {"P1": papier.gewichten_p1, "P3": papier.gewichten_p3, "P4": papier.gewichten_p4}.get(naam, lambda x: papier.gewichten_p2())(r) if naam != "P2" else papier.gewichten_p2()
@@ -224,7 +762,7 @@ def val(w: np.ndarray) -> float:
     return float((1 - w / np.maximum.accumulate(w)).max())
 
 
-def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: date, rng=None) -> dict:
+def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: date, rng=None, snel: bool = False) -> dict:
     """De snelle zeef voor één regel. ``prijs`` (dagen, 4) in euro, oud naar nieuw, met voorgeschiedenis."""
     rng = rng or np.random.default_rng(0)
     _NOOD.clear()
@@ -234,11 +772,15 @@ def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: da
     uitvoer = []
     for jr, mnd in maanden:
         uitvoer.append(next(i for i in idx if (dagen[i].year, dagen[i].month) == (jr, mnd)))
+    if regel in DAGELIJKS:  # dagelijks: elke handelsdag een beslissing
+        uitvoer = idx[:]
+    basis = DAGELIJKS.get(regel, regel)
     # beslissing met koersen tot en met de dag ervoor, uitvoering op de beslisdag zelf (slot): een dag vertraging
     w = np.zeros((len(uitvoer), 4))
     for k, u in enumerate(uitvoer):
         hist = {n: prijs[: u, j] for j, n in enumerate(NAMEN)}
-        w[k] = [gewichten_regel(regel, hist)[n] for n in NAMEN]
+        gw = gewichten_regel(basis, hist)
+        w[k] = [gw[n] for n in NAMEN]
     p = prijs[eerste : idx[-1] + 1]
     uit_rel = [u - eerste for u in uitvoer]
     wr = waarde_pad(p, uit_rel, w)
@@ -250,8 +792,11 @@ def zeef(regel: str, dagen: list[date], prijs: np.ndarray, begin: date, eind: da
     if ren_m <= 0:
         uit["oordeel"] = "geen oordeel (mandje had geen positief rendement)"
         return uit
-    nodig = 0.75 * ren_m
+    nodig = BEHOUD * ren_m
     uit["rustig"] = bool(ren_r >= nodig and val(wr) <= 0.75 * val(mandje))
+    if snel and not uit["rustig"]:  # alleen voor de rekensom: eis 5 is niet nodig als de lat al niet gehaald wordt
+        uit["geslaagd"], uit["oordeel"] = False, "gezakt"
+        return uit
     def score(wp):
         r_ = wp[-1] - 1
         return val(wp) / val(mandje) if r_ >= nodig else 5.0
