@@ -687,6 +687,30 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         # E316: grootste maandwinst min grootste maandverlies (11 blokken van 21 dagen), de twee hoogste
         m = np.array([H[:, -1 - 21 * k] / H[:, -22 - 21 * k] - 1 for k in range(11)])
         return twee(m.max(0) + m.min(0))
+    if naam in tuple(f"E{i}" for i in range(327, 334)):  # ronde E327 tot en met E333: prestatieverhoudingen per metaal (Sortino, Omega, Calmar, winst/pijn, staartverhouding, Rachev, opwaarts potentieel)
+        def twee(score):
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        x = RR[:, -126:]
+        if naam == "E327":  # Sortino over 126 dagen: gemiddelde / neerwaartse afwijking
+            return twee(x.mean(1) / np.sqrt((np.minimum(x, 0) ** 2).mean(1)))
+        if naam == "E328":  # Omega (drempel 0) over 126 dagen: som winsten / som verliezen
+            return twee(np.maximum(x, 0).sum(1) / (-np.minimum(x, 0).sum(1)))
+        if naam == "E329":  # Calmar over 252 dagen: koersverandering / diepste val
+            y = H[:, -252:]
+            return twee((y[:, -1] / y[:, 0] - 1) / (1 - y / np.maximum.accumulate(y, axis=1)).max(1))
+        if naam == "E330":  # winst/pijn over 11 blokken van 21 dagen: som blokrendementen / som absolute verliesblokken
+            m = np.array([H[:, -1 - 21 * k] / H[:, -22 - 21 * k] - 1 for k in range(11)])
+            return twee(m.sum(0) / (-np.minimum(m, 0).sum(0) + 1e-9))
+        if naam == "E331":  # staartverhouding over 252 dagen: 95e percentiel / absolute 5e percentiel van de dagrendementen
+            y = RR[:, -252:]
+            return twee(np.percentile(y, 95, axis=1) / -np.percentile(y, 5, axis=1))
+        if naam == "E332":  # Rachev (5 procent) over 252 dagen: gemiddelde van de beste 5 procent dagen / absolute gemiddelde van de slechtste 5 procent
+            y = np.sort(RR[:, -252:], 1)
+            return twee(y[:, -13:].mean(1) / -y[:, :13].mean(1))
+        # E333: opwaarts potentieel over 126 dagen: gemiddelde winst boven 0 / neerwaartse afwijking
+        return twee(np.maximum(x, 0).mean(1) / np.sqrt((np.minimum(x, 0) ** 2).mean(1)))
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -1104,7 +1128,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 327)):
+    if naam in tuple(f"E{i}" for i in range(27, 334)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
