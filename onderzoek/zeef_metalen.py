@@ -490,6 +490,77 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         # E266: kromming: tweedegraads fit van de log-koers over 126 dagen, de twee met de grootste positieve kromming
         t = np.arange(126)
         return twee(np.array([np.polyfit(t, np.log(H[i, -126:]), 2)[0] for i in range(4)]))
+    if naam in tuple(f"E{i}" for i in range(280, 290)):  # ronde E280 tot en met E289: klassieke indicatoren deel 2 (alleen slotkoersen), plus permutatie-entropie
+        def twee(score):  # de twee metalen met de hoogste score 0,35, de twee andere 0,15
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        def ema(x, n):  # exponentieel gemiddelde langs de laatste as, alfa 2/(n+1)
+            a, uit = 2 / (n + 1), np.empty_like(x)
+            uit[..., 0] = x[..., 0]
+            for t in range(1, x.shape[-1]):
+                uit[..., t] = a * x[..., t] + (1 - a) * uit[..., t - 1]
+            return uit
+        def wilder(x, n):
+            a, uit = 1 / n, np.empty_like(x)
+            uit[..., 0] = x[..., 0]
+            for t in range(1, x.shape[-1]):
+                uit[..., t] = a * x[..., t] + (1 - a) * uit[..., t - 1]
+            return uit
+        d = np.diff(H, axis=1)
+        if naam == "E280":  # ADX op slotkoersen (14): (+DI min -DI) maal ADX, de twee hoogste
+            tr = wilder(np.abs(d), 14)
+            pdi, mdi = wilder(np.maximum(d, 0), 14) / tr, wilder(np.maximum(-d, 0), 14) / tr
+            dx = np.abs(pdi - mdi) / (pdi + mdi + 1e-12)
+            return twee((pdi[:, -1] - mdi[:, -1]) * wilder(dx, 14)[:, -1])
+        if naam == "E281":  # Aroon 25: (dagen sinds laagste min dagen sinds hoogste) / 25, de twee hoogste
+            x = H[:, -26:]
+            return twee((x[:, ::-1].argmin(1) - x[:, ::-1].argmax(1)) / 25)
+        if naam == "E282":  # CCI 20 op slotkoersen: de twee laagste (meest oververkocht)
+            x = H[:, -20:]
+            md = np.abs(x - x.mean(1, keepdims=True)).mean(1)
+            return twee(-(x[:, -1] - x.mean(1)) / (0.015 * md))
+        if naam == "E283":  # Williams %R 14 op slotkoersen: de twee laagste
+            x = H[:, -14:]
+            return twee(-(x[:, -1] - x.min(1)) / (x.max(1) - x.min(1) + 1e-12))
+        if naam == "E284":  # TRIX 15: verandering van het drievoudig exponentieel gemiddelde van de log-koers, de twee hoogste
+            t3 = ema(ema(ema(np.log(H), 15), 15), 15)
+            return twee(t3[:, -1] - t3[:, -2])
+        if naam == "E285":  # Ichimoku op slotkoersen: slot gedeeld door de bovenkant van de wolk (26 dagen terug berekend), de twee hoogste
+            def mid(n, eind):
+                x = H[:, eind - n : eind]
+                return (x.max(1) + x.min(1)) / 2
+            e = H.shape[1] - 26
+            span_a = (mid(9, e) + mid(26, e)) / 2
+            span_b = mid(52, e)
+            return twee(H[:, -1] / np.maximum(span_a, span_b))
+        if naam == "E286":  # KAMA (10, 2, 30): slot gedeeld door KAMA, de twee hoogste
+            k = H[:, 10].copy()
+            for t in range(11, H.shape[1]):
+                er = np.abs(H[:, t] - H[:, t - 10]) / (np.abs(np.diff(H[:, t - 10 : t + 1], axis=1)).sum(1) + 1e-12)
+                sc = (er * (2 / 3 - 2 / 31) + 2 / 31) ** 2
+                k = k + sc * (H[:, t] - k)
+            return twee(H[:, -1] / k)
+        if naam == "E287":  # Hull-gemiddelde 55: helling over de laatste 5 dagen, de twee hoogste
+            def wma(x, n):
+                g = np.arange(1, n + 1, dtype=float)
+                return np.stack([x[:, t - n + 1 : t + 1] @ g / g.sum() for t in range(n - 1, x.shape[1])], 1)
+            ruw = 2 * wma(H, 27)[:, -(H.shape[1] - 54):] - wma(H, 55)
+            hull = wma(ruw, 7)
+            return twee(hull[:, -1] / hull[:, -6] - 1)
+        if naam == "E288":  # Keltner 20 (gemiddelde 20, plus en min 2 x gemiddelde absolute dagbeweging 20): plaats in het kanaal, de twee laagste
+            m = ema(H, 20)[:, -1]
+            atr = np.abs(d[:, -20:]).mean(1)
+            return twee(-(H[:, -1] - m) / (2 * atr))
+        # E289: permutatie-entropie (orde 3, 126 dagen): de twee metalen met de laagste entropie (meest voorspelbaar patroon)
+        x = H[:, -128:]
+        ent = np.zeros(4)
+        for i in range(4):
+            pat = np.array([tuple(np.argsort(x[i, t : t + 3])) for t in range(126)])
+            _, tel = np.unique(pat, axis=0, return_counts=True)
+            p_ = tel / tel.sum()
+            ent[i] = -(p_ * np.log(p_)).sum()
+        return twee(-ent)
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -885,7 +956,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 267)):
+    if naam in tuple(f"E{i}" for i in range(27, 290)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
