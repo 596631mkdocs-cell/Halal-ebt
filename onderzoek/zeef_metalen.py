@@ -649,6 +649,40 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         w = np.full(4, 0.15)
         w[np.argsort(z, kind="stable")[:2]] = 0.35
         return w
+    if naam in tuple(f"E{i}" for i in range(307, 317)):  # ronde E307 tot en met E316: kleinere vernieuwingen (robuust momentum, weekpatronen, rangstabiliteit, ladingen)
+        def twee(score):
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        x = RR[:, -250:]
+        if naam == "E307":  # lading op de eerste hoofdcomponent van de dagrendementen (250 dagen): de twee kleinste ladingen 0,35
+            ev, vec = np.linalg.eigh(np.corrcoef(x))
+            return twee(-np.abs(vec[:, -1]))
+        if naam == "E308":  # mediaan dagrendement over 63 dagen: de twee hoogste
+            return twee(np.median(RR[:, -63:], 1))
+        if naam == "E309":  # getrimd gemiddelde dagrendement over 126 dagen (zonder de 5 procent hoogste en laagste dagen): de twee hoogste
+            y = np.sort(RR[:, -126:], 1)[:, 6:-6]
+            return twee(y.mean(1))
+        if naam == "E310":  # aandeel stijgende weken (vrijdag tot vrijdag benaderd als blokken van 5 dagen) over 50 weken: de twee hoogste
+            wk = H[:, -251::5]
+            return twee((np.diff(wk, axis=1) > 0).mean(1))
+        if naam == "E311":  # rangstabiliteit: hoe vaak het metaal in de laatste 12 blokken van 21 dagen van rang wisselde; de twee stabielste 0,35
+            rangen = np.array([np.argsort(np.argsort(-(H[:, -1 - 21 * k] / H[:, -22 - 21 * k]))) for k in range(11)])
+            return twee(-(np.diff(rangen, axis=0) != 0).sum(0).astype(float))
+        if naam == "E312":  # korte rust: beweeglijkheid over 5 dagen gedeeld door die over 21 dagen, de twee laagste
+            return twee(-(RR[:, -5:].std(1) / RR[:, -21:].std(1)))
+        if naam == "E313":  # weekomkering: de twee metalen met de laagste koersverandering over de laatste 5 dagen
+            return twee(-(H[:, -1] / H[:, -6]))
+        if naam == "E314":  # maandrendement-scheefheid: scheefheid van de 12 rendementen over blokken van 21 dagen, de twee laagste
+            m = np.array([H[:, -1 - 21 * k] / H[:, -22 - 21 * k] - 1 for k in range(11)])
+            sk = ((m - m.mean(0)) ** 3).mean(0) / m.std(0) ** 3
+            return twee(-sk)
+        if naam == "E315":  # aandeel blokken van 21 dagen met verlies over 11 blokken: de twee laagste
+            m = np.array([H[:, -1 - 21 * k] / H[:, -22 - 21 * k] - 1 for k in range(11)])
+            return twee(-(m < 0).mean(0))
+        # E316: grootste maandwinst min grootste maandverlies (11 blokken van 21 dagen), de twee hoogste
+        m = np.array([H[:, -1 - 21 * k] / H[:, -22 - 21 * k] - 1 for k in range(11)])
+        return twee(m.max(0) + m.min(0))
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -1064,7 +1098,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 302)):
+    if naam in tuple(f"E{i}" for i in range(27, 317)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
