@@ -727,6 +727,80 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             ev = np.linalg.eigvalsh(np.cov(blok))
             return ev[-1] / ev.sum()
         return nieuw_w("E335", H, RR) * (factor if absorptie(x[:, -kort:]) > absorptie(x) else 1.0)
+    if naam in tuple(f"E{i}" for i in range(357, 363)):  # ronde E357 tot en met E362: signaalverwerking (cycli, SSA, AR-voorspelling, Kalman) en verdelingsverschuiving
+        def twee(score):
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        lg = np.log(H[:, -252:])
+        if naam in ("E357", "E358"):  # dominante cyclus (Fourier van de ontdane log-koers over 252 of 126 dagen, perioden 20-126 dagen): de twee met de grootste verwachte stijging over de komende 21 dagen volgens die ene cyclus
+            n = 252 if naam == "E357" else 126
+            score = np.zeros(4)
+            t = np.arange(n)
+            for i in range(4):
+                y = lg[i, -n:]
+                y = y - np.polyval(np.polyfit(t, y, 1), t)
+                F = np.fft.rfft(y)
+                f = np.fft.rfftfreq(n)
+                ok = (f >= 1 / 126) & (f <= 1 / 20)
+                k = np.flatnonzero(ok)[np.argmax(np.abs(F[ok]))]
+                amp, fase = np.abs(F[k]) * 2 / n, np.angle(F[k])
+                golf = lambda tt: amp * np.cos(2 * np.pi * f[k] * tt + fase)
+                score[i] = golf(n - 1 + 21) - golf(n - 1)
+            return twee(score)
+        if naam == "E359":  # SSA (venster 42 dagen, eerste 2 componenten) op de log-koers van 252 dagen: helling van de reconstructie over de laatste 10 dagen, de twee hoogste
+            score = np.zeros(4)
+            L = 42
+            for i in range(4):
+                y = lg[i]
+                K = len(y) - L + 1
+                X = np.stack([y[j : j + L] for j in range(K)], 1)
+                U, S, Vt = np.linalg.svd(X, full_matrices=False)
+                Xr = (U[:, :2] * S[:2]) @ Vt[:2]
+                rec, tel = np.zeros(len(y)), np.zeros(len(y))
+                for j in range(K):
+                    rec[j : j + L] += Xr[:, j]
+                    tel[j : j + L] += 1
+                rec /= tel
+                score[i] = rec[-1] - rec[-11]
+            return twee(score)
+        if naam == "E360":  # AR(5) op de dagrendementen (250 dagen, kleinste kwadraten): voorspelde som van de komende 21 dagen, de twee hoogste
+            score = np.zeros(4)
+            for i in range(4):
+                x = RR[i, -250:]
+                X = np.c_[np.ones(245), np.stack([x[5 - j - 1 : 250 - j - 1] for j in range(5)], 1)]
+                b = np.linalg.lstsq(X, x[5:], rcond=None)[0]
+                hist_ = list(x[-5:])
+                som = 0.0
+                for _ in range(21):
+                    v = b[0] + sum(b[1 + j] * hist_[-1 - j] for j in range(5))
+                    hist_.append(v)
+                    som += v
+                score[i] = som
+            return twee(score)
+        if naam == "E361":  # Kalman, lokaal lineaire trend op de log-koers (ruis: waarneming = variantie dagrendement, helling 1/100 daarvan): geschatte helling gedeeld door haar standaardfout, de twee hoogste
+            score = np.zeros(4)
+            for i in range(4):
+                y = lg[i]
+                r = np.var(np.diff(y))
+                Q = np.diag([r * 0.1, r * 0.01])
+                F_ = np.array([[1.0, 1.0], [0.0, 1.0]])
+                xs, Pk = np.array([y[0], 0.0]), np.eye(2) * r
+                for obs in y[1:]:
+                    xs, Pk = F_ @ xs, F_ @ Pk @ F_.T + Q
+                    S_ = Pk[0, 0] + r
+                    K_ = Pk[:, 0] / S_
+                    xs = xs + K_ * (obs - xs[0])
+                    Pk = Pk - np.outer(K_, Pk[0])
+                score[i] = xs[1] / np.sqrt(Pk[1, 1])
+            return twee(score)
+        # E362: verdelingsverschuiving: Kolmogorov-Smirnov-afstand tussen de dagrendementen van de laatste 21 dagen en de 229 dagen daarvoor; de twee kleinste (meest stabiel) 0,35
+        score = np.zeros(4)
+        for i in range(4):
+            a_, b_ = np.sort(RR[i, -21:]), np.sort(RR[i, -250:-21])
+            z = np.r_[a_, b_]
+            score[i] = np.abs(np.searchsorted(a_, z, side="right") / len(a_) - np.searchsorted(b_, z, side="right") / len(b_)).max()
+        return twee(-score)
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -1206,7 +1280,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 357)):
+    if naam in tuple(f"E{i}" for i in range(27, 363)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
