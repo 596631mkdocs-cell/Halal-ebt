@@ -611,12 +611,92 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     return np.full(4, 0.25 if boven >= 3 else 0.125)
 
 
-CTX_REGELS = tuple(f"E{i}" for i in range(267, 273))  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
+CTX_REGELS = tuple(f"E{i}" for i in range(267, 273)) + tuple(f"E{i}" for i in range(273, 280))  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
 _CTX: dict = {}  # per beslissing gezet door zeef(): "maanden" (maand 1-12 per dag), "prijs" (dagen, 4), "eurusd" (dagen,), "rente" (dagen,), "maand" (beslismaand); alles tot en met de dag ervoor
+
+
+def _maandgrenzen(maanden: np.ndarray) -> np.ndarray:
+    """Indexen van de eerste dag van elke (gedeeltelijke) maand in de geschiedenis."""
+    return np.flatnonzero(np.r_[True, maanden[1:] != maanden[:-1]])
+
+
+def _simplex(v: np.ndarray) -> np.ndarray:
+    """Projectie op {w >= 0, som 1}."""
+    u = np.sort(v)[::-1]
+    c = np.cumsum(u) - 1
+    k = np.flatnonzero(u - c / np.arange(1, len(v) + 1) > 0)[-1]
+    return np.maximum(v - c[k] / (k + 1), 0)
+
+
+def leer_w(naam: str, c: dict) -> np.ndarray:
+    """Gewichten (4,) voor E273 tot en met E279: voorspellen uit het verleden en portefeuilles uit de leer van online beleggen en optimalisatie."""
+    P = c["prijs"]
+    g = _maandgrenzen(c["maanden"])[1:]  # maandstarts met een hele maand ervoor
+    g = g[g >= 252]  # genoeg voorgeschiedenis voor de kenmerken
+    def kenmerken(t):  # per metaal: koersverandering 21, 63, 126 dagen tot dag t (exclusief)
+        return np.stack([P[t - 1] / P[t - 1 - n] - 1 for n in (21, 63, 126)], 1)
+    def twee(score):
+        w = np.full(4, 0.15)
+        w[np.argsort(-score, kind="stable")[:2]] = 0.35
+        return w
+    nu = len(P)
+    if naam in ("E273", "E274", "E275"):
+        voorbeelden = [t for t in g if t + 21 <= nu]  # alleen maanden waarvan de volgende 21 dagen al voorbij zijn
+        if len(voorbeelden) < 24:
+            return np.full(4, 0.25)
+        X = np.array([kenmerken(t) for t in voorbeelden])  # (n, 4, 3)
+        Y = np.array([P[t - 1 + 21] / P[t - 1] - 1 for t in voorbeelden])  # (n, 4)
+        x_nu = kenmerken(nu)
+        if naam == "E274":  # gepoolde lineaire regressie (alle metalen samen) van de volgende 21 dagen op de drie kenmerken
+            A = np.c_[np.ones(X.shape[0] * 4), X.reshape(-1, 3)]
+            b = np.linalg.lstsq(A, Y.reshape(-1), rcond=None)[0]
+            return twee(np.c_[np.ones(4), x_nu] @ b)
+        k = 10 if naam == "E273" else 25  # analogen: de k maanden waarvan de toestand van alle vier metalen het meest op nu lijkt
+        if naam == "E275":  # met beweeglijkheid over 63 dagen als vierde kenmerk per metaal
+            vol = lambda t: (np.diff(P[t - 64 : t], axis=0) / P[t - 64 : t - 1]).std(0)
+            X = np.concatenate([X, np.array([vol(t) for t in voorbeelden])[:, :, None] * 10], 2)
+            x_nu = np.c_[x_nu, vol(nu) * 10]
+        afstand = ((X - x_nu) ** 2).sum((1, 2))
+        return twee(Y[np.argsort(afstand, kind="stable")[:k]].mean(0))
+    m = np.array([P[b - 1] / P[a - 1] for a, b in zip(g[:-1], g[1:])])  # maandelijkse koersverhoudingen (n, 4), alleen afgesloten maanden
+    if naam == "E276":  # exponentiated gradient (Helmbold e.a.), eta 0,5, gelijk gewicht als start, maand voor maand nagespeeld
+        w = np.full(4, 0.25)
+        for x in m:
+            w = w * np.exp(0.5 * x / (w @ x))
+            w = w / w.sum()
+        return w
+    if naam == "E277":  # beste vaste herschikte verdeling achteraf over de laatste 36 afgesloten maanden, op een rooster in stappen van 0,1
+        rooster = np.array([(a, b, c_, 10 - a - b - c_) for a in range(11) for b in range(11 - a) for c_ in range(11 - a - b)], float) / 10
+        if len(m) < 12:
+            return np.full(4, 0.25)
+        verm = np.log(rooster @ m[-36:].T).sum(1)
+        return rooster[int(np.argmax(verm))]
+    R = np.diff(P[-253:], axis=0) / P[-253:-1]
+    if naam == "E278":  # grootste spreidingsverhouding (Choueifaty), long only, beweeglijkheid en samenhang over 63 dagen
+        S = np.cov(R[-63:].T)
+        sd = np.sqrt(np.diag(S))
+        w = np.full(4, 0.25)
+        for _ in range(500):
+            pv = np.sqrt(w @ S @ w)
+            grad = sd / pv - (w @ sd) * (S @ w) / pv ** 3
+            w = _simplex(w + 0.01 * grad / np.abs(grad).max())
+        return w
+    # E279: grootste Sharpe met krimp: verwachting = helft eigen gemiddelde over 252 dagen + helft gemiddelde van de vier, samenhang 252 dagen, long only
+    mu = R.mean(0)
+    mu = 0.5 * mu + 0.5 * mu.mean()
+    S = np.cov(R.T)
+    w = np.full(4, 0.25)
+    for _ in range(500):
+        pv = np.sqrt(w @ S @ w)
+        grad = mu / pv - (w @ mu) * (S @ w) / pv ** 3
+        w = _simplex(w + 0.01 * grad / (np.abs(grad).max() + 1e-12))
+    return w
 
 
 def ctx_w(naam: str, c: dict) -> np.ndarray:
     """Gewichten (4,) voor E267 tot en met E272 uit de context ``c`` (zie _CTX). Volgorde goud, zilver, platina, palladium."""
+    if naam in tuple(f"E{i}" for i in range(273, 280)):
+        return leer_w(naam, c)
     P, fx, rente = c["prijs"], c["eurusd"], c["rente"]
     if naam == "E267":  # valuta-kanteling: is de euro over 63 dagen gedaald tegen de dollar, dan goud en zilver 0,35 (platina, palladium 0,15), anders omgekeerd
         w = np.array([0.35, 0.35, 0.15, 0.15])
