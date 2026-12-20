@@ -719,6 +719,14 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
         w = np.full(4, 0.15)
         w[np.argsort(-stem, kind="stable")[:2]] = 0.35
         return w
+    if naam in tuple(f"E{i}" for i in range(351, 357)):  # gevoeligheid van de absorptierem: E347 (stem over vijf kantelingen) met een andere instelling van de rem
+        kort, lang, factor = {"E351": (42, 250, 0.75), "E352": (126, 250, 0.75), "E353": (63, 200, 0.75),
+                              "E354": (63, 250, 0.5), "E355": (63, 250, 0.9), "E356": (21, 250, 0.75)}[naam]
+        x = RR[:, -lang:]
+        def absorptie(blok):
+            ev = np.linalg.eigvalsh(np.cov(blok))
+            return ev[-1] / ev.sum()
+        return nieuw_w("E335", H, RR) * (factor if absorptie(x[:, -kort:]) > absorptie(x) else 1.0)
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -1198,7 +1206,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
     if naam in CTX_REGELS:
         w = ctx_w(naam, _CTX)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 348)):
+    if naam in tuple(f"E{i}" for i in range(27, 357)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
