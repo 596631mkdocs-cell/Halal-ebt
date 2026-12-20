@@ -9,7 +9,8 @@ De site remt af (429). Dit script wacht tussen aanvragen, wacht steeds langer bi
 binnen zijn, zodat het na een onderbreking gewoon opnieuw kan. Ruwe bestanden blijven bewaard; omzetten naar csv doet
 ``zet_om``. Er wordt geen koers bekeken of beoordeeld: alleen opgehaald en omgezet.
 
-    python onderzoek/haal_dukascopy.py haal DOELMAP [VAN_JAAR TOT_JAAR]
+    python onderzoek/haal_dukascopy.py haal DOELMAP [VAN_JAAR TOT_JAAR [SYMBOLEN [ZIJDEN]]]
+    (bijv. ... 2011 2022 XAUUSD,XAGUSD BID; pauze via DUKA_PAUZE, standaard 30 s)
     python onderzoek/haal_dukascopy.py zet_om DOELMAP
 """
 from __future__ import annotations
@@ -27,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 SYMBOLEN = {"XAUUSD": 1000.0, "XAGUSD": 1000.0, "EURUSD": 100000.0}
 ZIJDEN = ("BID", "ASK")
 BASIS = "https://datafeed.dukascopy.com/datafeed"
-PAUZE = 4.0  # seconden tussen aanvragen
+PAUZE = float(os.environ.get("DUKA_PAUZE", "30"))  # seconden tussen aanvragen; de site remt sterk af
 
 
 def url(symbool: str, jaar: int, maand: int, zijde: str) -> str:
@@ -61,9 +62,9 @@ def haal_een(u: str, bestemming: str) -> str:
     return "opgegeven"
 
 
-def haal(doel: str, van: int, tot: int) -> None:
+def haal(doel: str, van: int, tot: int, symbolen=tuple(SYMBOLEN), zijden=ZIJDEN) -> None:
     nu = datetime.now(timezone.utc)
-    taken = [(s, j, m, z) for s in SYMBOLEN for j in range(van, tot + 1) for m in range(1, 13) for z in ZIJDEN
+    taken = [(s, j, m, z) for z in zijden for s in symbolen for j in range(van, tot + 1) for m in range(1, 13)
              if (j, m) < (nu.year, nu.month)]
     log = open(os.path.join(doel, "haal.log"), "a")
     for i, (s, j, m, z) in enumerate(taken):
@@ -113,8 +114,10 @@ def zet_om(doel: str) -> None:
                         "laat_open", "laat_hoog", "laat_laag", "laat_slot", "laat_volume"])
             for t in sorted(rijen):
                 b, a = rijen[t].get("BID"), rijen[t].get("ASK")
-                if b is None or a is None:
+                if b is None:
                     continue
+                if a is None:  # alleen biedkoersen opgehaald: laat-kolommen leeg
+                    a = ("",) * 5
                 w.writerow([t.strftime("%Y-%m-%dT%H:%M:%SZ"), *b, *a])
 
 
@@ -123,6 +126,8 @@ if __name__ == "__main__":
         doel = sys.argv[2]
         os.makedirs(doel, exist_ok=True)
         van, tot = (int(sys.argv[3]), int(sys.argv[4])) if len(sys.argv) > 4 else (2011, datetime.now().year)
-        haal(doel, van, tot)
+        symbolen = tuple(sys.argv[5].split(",")) if len(sys.argv) > 5 else tuple(SYMBOLEN)
+        zijden = tuple(sys.argv[6].split(",")) if len(sys.argv) > 6 else ZIJDEN
+        haal(doel, van, tot, symbolen, zijden)
     else:
         zet_om(sys.argv[2])
