@@ -409,6 +409,41 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
             w[np.argsort(-dd(126).min(1), kind="stable")[:3]] = 1 / 3
             return w * rem
         return twee(dd(126).min(1))  # E246: E216 zonder breedterem
+    if naam in tuple(f"E{i}" for i in range(247, 257)):  # ronde E247 tot en met E256: samenstellingen met de ulcerindex en de val-rang
+        boven3 = sum(H[i, -1] > H[i, -63:].mean() for i in range(4)) >= 3
+        rem = 1.0 if boven3 else 0.75
+        rang = lambda x: np.argsort(np.argsort(x))
+        def dd(n):
+            return H[:, -n:] / np.maximum.accumulate(H[:, -n:], axis=1)
+        ulcer = lambda n: np.sqrt(((1 - dd(n)) ** 2).mean(1))
+        sk = lambda x: ((x - x.mean(1, keepdims=True)) ** 3).mean(1) / x.std(1) ** 3
+        def twee(score, hoog=0.5, laag=0.0):  # de twee metalen met de hoogste score
+            w = np.full(4, laag)
+            w[np.argsort(-score, kind="stable")[:2]] = hoog
+            return w
+        if naam == "E247":  # som van rangen: kleinste diepste val 126 en laagste beweeglijkheid 63
+            return twee(-(rang(-dd(126).min(1)) + rang(RR[:, -63:].std(1)))) * rem
+        if naam == "E248":  # som van rangen: kleinste diepste val 126 en laagste scheefheid 252
+            return twee(-(rang(-dd(126).min(1)) + rang(sk(RR[:, -252:])))) * rem
+        if naam == "E249":
+            return twee(-ulcer(252)) * rem
+        if naam == "E250":
+            return twee(-ulcer(63)) * rem
+        if naam == "E251":
+            return twee(-ulcer(189)) * rem
+        if naam == "E252":  # de drie metalen met de kleinste ulcerindex 126, 1/3 elk
+            w = np.zeros(4)
+            w[np.argsort(ulcer(126), kind="stable")[:3]] = 1 / 3
+            return w * rem
+        if naam == "E253":  # ulcerindex 126, kanteling 0,35/0,15 met trapsgewijze rem
+            boven = sum(H[i, -1] > H[i, -63:].mean() for i in range(4))
+            return twee(-ulcer(126), 0.35, 0.15) * (0.5 + 0.5 * boven / 4)
+        if naam == "E254":  # ulcerindex 126 zonder rem
+            return twee(-ulcer(126))
+        if naam == "E255":  # ulcerindex 126 met breedterem en valrem
+            niv = np.cumprod(1 + RR[:, -252:].mean(0))
+            return twee(-ulcer(126)) * rem * (0.75 if niv[-1] < 0.85 * niv.max() else 1.0)
+        return twee(-(rang(-dd(126).min(1)) + rang(ulcer(126)))) * rem  # E256: som van rangen van diepste val en ulcerindex 126
     if naam in ROBUUST:  # gevoeligheid van E52: basisregel met rem op de breedte, met één afwijkende instelling
         basis, terug, ma, minimaal, factor, hoog, laag = ROBUUST[naam]
         if basis == "E37":
@@ -687,7 +722,7 @@ def gewichten_regel(naam: str, hist: dict[str, np.ndarray]) -> dict[str, float]:
             niv = np.cumprod(1 + rr.mean(0))
             w = np.full(4, 0.25 if niv[-1] / niv[-22] - 1 < -0.05 else 0.2)
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
-    if naam in tuple(f"E{i}" for i in range(27, 247)):
+    if naam in tuple(f"E{i}" for i in range(27, 257)):
         H = np.array([hist[n][-253:] for n in NAMEN])
         w = nieuw_w(naam, H, np.diff(H, axis=1) / H[:, :-1])
         return {n: float(w[i]) for i, n in enumerate(NAMEN)}
