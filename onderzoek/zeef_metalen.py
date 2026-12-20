@@ -841,7 +841,7 @@ def nieuw_w(naam: str, H: np.ndarray, RR: np.ndarray) -> np.ndarray:
     return np.full(4, 0.25 if boven >= 3 else 0.125)
 
 
-CTX_REGELS = tuple(f"E{i}" for i in range(267, 273)) + tuple(f"E{i}" for i in range(273, 280)) + tuple(f"E{i}" for i in range(302, 307))  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
+CTX_REGELS = tuple(f"E{i}" for i in range(267, 273)) + tuple(f"E{i}" for i in range(273, 280)) + tuple(f"E{i}" for i in range(302, 307)) + tuple(f"E{i}" for i in range(340, 347))  # regels die meer zien dan de vier koersen: wisselkoers, ECB-rente, kalender
 _CTX: dict = {}  # per beslissing gezet door zeef(): "maanden" (maand 1-12 per dag), "prijs" (dagen, 4), "eurusd" (dagen,), "rente" (dagen,), "maand" (beslismaand); alles tot en met de dag ervoor
 
 
@@ -927,6 +927,64 @@ def ctx_w(naam: str, c: dict) -> np.ndarray:
     """Gewichten (4,) voor E267 tot en met E272 uit de context ``c`` (zie _CTX). Volgorde goud, zilver, platina, palladium."""
     if naam in tuple(f"E{i}" for i in range(273, 280)):
         return leer_w(naam, c)
+    if naam in tuple(f"E{i}" for i in range(344, 347)):  # patronen leren uit de eigen geschiedenis (gepoold over de vier metalen), alleen afgesloten maanden
+        P = c["prijs"]
+        g = _maandgrenzen(c["maanden"])
+        if g[-1] != 0:
+            g = np.r_[g, len(P)]  # einde van de laatste afgesloten maand
+        m = np.array([P[b - 1] / P[a - 1] - 1 for a, b in zip(g[1:-1], g[2:])])  # maandrendementen (n, 4), oud naar nieuw
+        if len(m) < 30:
+            return np.full(4, 0.25)
+        def twee(score):
+            w = np.full(4, 0.15)
+            w[np.argsort(-score, kind="stable")[:2]] = 0.35
+            return w
+        if naam in ("E344", "E345"):  # kans op een stijgende volgende maand gegeven de tekens van de laatste 2 (E344) of 3 (E345) maanden
+            k = 2 if naam == "E344" else 3
+            teken = (m > 0).astype(int)
+            code = sum(teken[k - 1 - j : len(m) - j] * (2 ** j) for j in range(k))  # patroon dat eindigt in maand t (t = k-1 .. n-1)
+            volgend = teken[k:]
+            tel = np.ones((2 ** k, 2))  # Laplace: 1 erbij
+            for c_, v in zip(code[:-1].reshape(-1), volgend.reshape(-1)):
+                tel[c_, v] += 1
+            kans = tel[:, 1] / tel.sum(1)
+            return twee(kans[code[-1]])
+        # E346: gemiddeld volgend maandrendement in de cel van (terzijl van het maandrendement, terzijl van het 6-maands rendement), grenzen uit de hele geschiedenis
+        r6 = np.array([np.prod(1 + m[t - 5 : t + 1], axis=0) - 1 for t in range(5, len(m))])  # (n-5, 4), eindigt in maand t
+        r1 = m[5:]
+        q1, q6 = np.quantile(r1[:-1], [1 / 3, 2 / 3]), np.quantile(r6[:-1], [1 / 3, 2 / 3])
+        b1, b6 = np.digitize(r1, q1), np.digitize(r6, q6)
+        y = m[6:]
+        som, n_ = np.zeros((3, 3)), np.zeros((3, 3))
+        for i in range(4):
+            for t in range(len(y)):
+                som[b1[t, i], b6[t, i]] += y[t, i]
+                n_[b1[t, i], b6[t, i]] += 1
+        verw = som / np.maximum(n_, 1)
+        return twee(np.array([verw[b1[-1, i], b6[-1, i]] for i in range(4)]))
+    if naam in tuple(f"E{i}" for i in range(340, 344)):  # regelrotatie: volg de kanteling die over de laatste maanden het best werkte (nagespeeld, zonder kosten)
+        P = c["prijs"]
+        kandidaten = ["E260", "E300", "E313", "E314", "E333"] + (["E37", "E150"] if naam == "E342" else [])
+        maanden = 6 if naam == "E341" else 12
+        g = _maandgrenzen(c["maanden"])
+        g = g[g >= 254]
+        if len(g) < maanden + 1:
+            return np.full(4, 0.25)
+        def w_op(d, t):  # gewichten van kandidaat d op de maandstart t (koersen tot en met dag t-1)
+            Hh = P[t - 253 : t].T
+            return nieuw_w(d, Hh, np.diff(Hh, axis=1) / Hh[:, :-1])
+        perioden = list(zip(g[-maanden - 1 : -1], g[-maanden:]))
+        if g[-1] != len(P):
+            perioden = list(zip(g[-maanden:], list(g[-maanden + 1 :]) + [len(P)]))
+        uitkomst = []
+        for d in kandidaten:
+            groei = 1.0
+            for a_, b_ in perioden:
+                groei *= 1 + w_op(d, a_) @ (P[b_ - 1] / P[a_ - 1] - 1)
+            uitkomst.append(groei)
+        keuze = kandidaten[int(np.argmin(uitkomst) if naam == "E343" else np.argmax(uitkomst))]
+        Hn = P[-253:].T
+        return nieuw_w(keuze, Hn, np.diff(Hn, axis=1) / Hn[:, :-1])
     if naam in tuple(f"E{i}" for i in range(302, 307)):  # lange horizons (3 tot 4 jaar); gelijk gewicht zolang de geschiedenis te kort is
         P = c["prijs"]
         nodig = 1009 if naam == "E303" else 757
