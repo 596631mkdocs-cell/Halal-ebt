@@ -41,7 +41,7 @@ def pad(doel: str, symbool: str, jaar: int, maand: int, zijde: str) -> str:
 
 def haal_een(u: str, bestemming: str) -> str:
     wacht = 60.0
-    for _ in range(12):
+    for _ in range(40):  # de site sluit soms uren; blijf traag proberen
         try:
             with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as r:
                 data = r.read()
