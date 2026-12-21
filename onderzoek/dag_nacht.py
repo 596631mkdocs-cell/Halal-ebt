@@ -50,10 +50,17 @@ def samenvatting(naam: str, xs: list[float]) -> str:
 
 def main(map_: str, van_s: str, tot_s: str) -> None:
     van, tot = date.fromisoformat(van_s), date.fromisoformat(tot_s)
-    eur = lees_mid(f"{map_}/EURUSD_uur.csv", van, tot)
+    import os
+    eur = lees_mid(f"{map_}/EURUSD_uur.csv", van, tot) if os.path.exists(f"{map_}/EURUSD_uur.csv") else None
+    munt = "euro" if eur else "dollar"
     for sym, naam in (("XAUUSD", "goud"), ("XAGUSD", "zilver")):
+        if not os.path.exists(f"{map_}/{sym}_uur.csv"):
+            continue
         ruw = lees_mid(f"{map_}/{sym}_uur.csv", van, tot)
-        prijs = {t: (o / eur[t][0], c / eur[t][1]) for t, (o, c) in ruw.items() if t in eur}
+        if eur:
+            prijs = {t: (o / eur[t][0], c / eur[t][1]) for t, (o, c) in ruw.items() if t in eur}
+        else:  # nog geen EUR/USD per uur: in dollar
+            prijs = ruw
         per_dag: dict[date, dict[int, tuple[float, float]]] = {}
         for t, oc in prijs.items():
             lt = t.astimezone(AMS)
@@ -72,7 +79,7 @@ def main(map_: str, van_s: str, tot_s: str) -> None:
         uur: dict[int, list[float]] = {}
         for t, (o, c) in prijs.items():
             uur.setdefault(t.astimezone(AMS).hour, []).append(math.log(c / o))
-        print(f"== {naam} (euro), {van} tot {tot}")
+        print(f"== {naam} ({munt}), {van} tot {tot}")
         print(samenvatting("overdag", dag))
         print(samenvatting("nacht", nacht))
         print(samenvatting("samen", dag[1:] + nacht))
