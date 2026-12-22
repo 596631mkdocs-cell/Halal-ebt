@@ -1,0 +1,256 @@
+"""De snelle zeef voor regels die elk uur kijken, op één metaal (goud of zilver), met uurkaarsen van Dukascopy.
+
+Opzet (vast voor elke U-regel):
+- Koers: slot van de uurkaars (bied, dollar). Een regel ziet na elk uur alleen de koersen tot en met dat uur.
+- Positie 0 of 1 (long only: helemaal in of helemaal uit, nooit short of geleend).
+- Uitvoering: alleen in de beursuren van de ETC (09:00-17:30 Amsterdam). Een besluit na uur t wordt uitgevoerd tegen
+  de opening van het eerstvolgende uur dat binnen 09:00-17:00 Amsterdam begint (dus nooit vooruitkijken; een besluit
+  van 's nachts wacht tot 09:00).
+- Kosten: de helft van de retourspread per kant (goud 6 bp retour, zilver 12 bp retour; verslag binnen de dag).
+- Vasthouden: één keer kopen bij het begin (één kant kosten) en houden.
+- Lat (Mohamed 17 dec 2026): rendement >= vasthouden, diepste val <= 3/4 van die van vasthouden. Eis 5: de score
+  (val / val vasthouden als het rendement de lat haalt, anders 5) is beter dan die van alle op 9 na van 199 cyclisch
+  verschoven versies van dezelfde positiereeks. Heeft vasthouden geen positief rendement, dan geen oordeel.
+
+    python onderzoek/zeef_uur.py kunstmatig REGEL [REGEL ...] [--markten N]   # slaagkans op toevalsmarkten
+    python onderzoek/zeef_uur.py echt CSV BEGIN EIND METAAL REGEL [REGEL ...]  # METAAL = goud | zilver
+"""
+from __future__ import annotations
+
+import csv
+import json
+import sys
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+AMS = ZoneInfo("Europe/Amsterdam")
+RETOUR = {"goud": 0.0006, "zilver": 0.0012}
+VERSIES, HOOGUIT, BEHOUD, VAL_DEEL = 199, 9, 1.0, 0.75
+REGELS = ("U1", "U2", "U3", "U4", "U5")
+
+
+# ---------------------------------------------------------------- regels: positie na elk uur (0 of 1)
+
+def ema(x: np.ndarray, n: int) -> np.ndarray:
+    a = 2 / (n + 1)
+    uit = np.empty_like(x)
+    uit[0] = x[0]
+    for i in range(1, len(x)):
+        uit[i] = a * x[i] + (1 - a) * uit[i - 1]
+    return uit
+
+
+def rol_max(x: np.ndarray, n: int) -> np.ndarray:
+    from numpy.lib.stride_tricks import sliding_window_view
+    uit = np.full_like(x, np.nan)
+    uit[n - 1:] = sliding_window_view(x, n).max(axis=1)
+    return uit
+
+
+def wens(regel: str, slot: np.ndarray, uur_ams: np.ndarray) -> np.ndarray:
+    """Gewenste positie na elk uur (alleen koersen tot en met dat uur). Begint 'in'."""
+    n = len(slot)
+    pos = np.ones(n)
+    if regel == "U1":  # trend met zone: uit onder 0,995 x EMA(120 uur), weer in boven 1,005 x EMA
+        e = ema(slot, 120)
+        p = 1.0
+        for i in range(n):
+            if p == 1 and slot[i] < e[i] * 0.995:
+                p = 0.0
+            elif p == 0 and slot[i] > e[i] * 1.005:
+                p = 1.0
+            pos[i] = p
+    elif regel == "U2":  # stop met terugkeer: uit bij 4% onder het hoogste slot van 120 uur, in bij een nieuw 48-uurshoog
+        h120, h48 = rol_max(slot, 120), rol_max(slot, 48)
+        p = 1.0
+        for i in range(n):
+            if np.isnan(h120[i]):
+                pos[i] = p
+                continue
+            if p == 1 and slot[i] < 0.96 * h120[i]:
+                p = 0.0
+            elif p == 0 and slot[i] >= h48[i]:
+                p = 1.0
+            pos[i] = p
+    elif regel == "U3":  # beweeglijkheidsrem: uit als de 24-uurs beweeglijkheid > 2x de mediaan van 60 dagen, in onder 1,3x
+        r = np.diff(np.log(slot), prepend=np.log(slot[0]))
+        v = np.sqrt(np.convolve(r ** 2, np.ones(24), "full")[:n] / 24)
+        p = 1.0
+        for i in range(n):
+            if i >= 1440 and i % 24 == 0:
+                med = np.median(v[i - 1440:i])
+            if i < 1440:
+                pos[i] = p
+                continue
+            if p == 1 and v[i] > 2.0 * med:
+                p = 0.0
+            elif p == 0 and v[i] < 1.3 * med:
+                p = 1.0
+            pos[i] = p
+    elif regel == "U4":  # na een grote nachtstijging overdag uit: stijging 17:00 -> 08:00 > 1% dan uit om 09:00, terug om 16:00
+        p, ref = 1.0, None
+        for i in range(n):
+            u = uur_ams[i]
+            if u == 16:
+                ref = slot[i]  # slot van het uur 16:00-17:00, de laatste kans om vóór 17:30 terug te kopen
+                p = 1.0
+            elif u == 8 and ref is not None and slot[i] / ref - 1 > 0.01:
+                p = 0.0
+            pos[i] = p
+    elif regel == "U5":  # overkocht: uit als de RSI(14 uur) boven 80 komt, weer in als hij onder 50 zakt
+        r = np.diff(slot, prepend=slot[0])
+        winst, verlies = ema(np.maximum(r, 0), 27), ema(np.maximum(-r, 0), 27)  # Wilder-gemiddelde = EMA met n=2*14-1
+        rsi = 100 - 100 / (1 + winst / np.maximum(verlies, 1e-12))
+        p = 1.0
+        for i in range(n):
+            if p == 1 and rsi[i] > 80:
+                p = 0.0
+            elif p == 0 and rsi[i] < 50:
+                p = 1.0
+            pos[i] = p
+    else:
+        raise ValueError(regel)
+    return pos
+
+
+# ---------------------------------------------------------------- uitvoering en oordeel
+
+def uitvoerbaar(uur_ams: np.ndarray, weekdag: np.ndarray) -> np.ndarray:
+    return (uur_ams >= 9) & (uur_ams <= 17) & (weekdag < 5)
+
+
+def gehouden(pos_wens: np.ndarray, kan: np.ndarray) -> np.ndarray:
+    """Positie tijdens uur i (open -> slot): wat na uur i-1 gewenst was, maar alleen gewijzigd in een uitvoerbaar uur."""
+    n = len(pos_wens)
+    h = np.empty(n)
+    p = pos_wens[0]
+    h[0] = p
+    for i in range(1, n):
+        if kan[i] and pos_wens[i - 1] != p:
+            p = pos_wens[i - 1]
+        h[i] = p
+    return h
+
+
+def pad(open_: np.ndarray, slot: np.ndarray, h: np.ndarray, kant: float) -> np.ndarray:
+    """Waarde na elk uur. Tijdens uur i positie h[i]: rendement slot/open van dat uur; tussen uren slot[i-1] -> open[i]."""
+    r_uur = slot / open_ - 1
+    r_tussen = np.r_[0.0, open_[1:] / slot[:-1] - 1]
+    vorige = np.r_[h[0], h[:-1]]  # positie tijdens het gat vóór uur i = positie van uur i-1
+    wissel = np.abs(np.diff(np.r_[0.0, h]))  # begin vanaf contant: eerste koop telt
+    groei = (1 + vorige * r_tussen) * (1 - wissel * kant) * (1 + h * r_uur)
+    return np.cumprod(groei)
+
+
+def val(w: np.ndarray) -> float:
+    return float((1 - w / np.maximum.accumulate(w)).max())
+
+
+def zeef(regel: str, open_: np.ndarray, slot: np.ndarray, uur_ams: np.ndarray, weekdag: np.ndarray, start: int,
+         metaal: str, rng=None, snel: bool = False) -> dict:
+    """Zeef op de uren vanaf ``start`` (de uren ervoor zijn voorgeschiedenis voor de regel)."""
+    rng = rng or np.random.default_rng(0)
+    kant = RETOUR[metaal] / 2
+    pw = wens(regel, slot, uur_ams)[start:]
+    o, s, u, wd = open_[start:], slot[start:], uur_ams[start:], weekdag[start:]
+    kan = uitvoerbaar(u, wd)
+    h = gehouden(pw, kan)
+    w = pad(o, s, h, kant)
+    hold = pad(o, s, np.ones(len(s)), kant)
+    ren, ren_h = w[-1] - 1, hold[-1] - 1
+    jaren = len(s) / (24 * 5 * 52)
+    uit = {"regel": regel, "metaal": metaal, "uren": len(s), "rendement": ren, "rendement_vasthouden": ren_h,
+           "val": val(w), "val_vasthouden": val(hold), "deel_in": float(h.mean()),
+           "retour_per_jaar": float(np.abs(np.diff(h)).sum() / 2 / jaren)}
+    if ren_h <= 0:
+        uit["oordeel"] = "geen oordeel (vasthouden had geen positief rendement)"
+        return uit
+    nodig = BEHOUD * ren_h
+    uit["lat"] = bool(ren >= nodig and val(w) <= VAL_DEEL * val(hold))
+    if snel and not uit["lat"]:
+        uit["geslaagd"], uit["oordeel"] = False, "gezakt"
+        return uit
+
+    def score(wp):
+        return val(wp) / val(hold) if wp[-1] - 1 >= nodig else 5.0
+
+    if np.all(pw == pw[0]):
+        uit["eis5"], uit["geslaagd"], uit["oordeel"] = None, False, "geen beslissingen"
+        return uit
+    s_echt = score(w)
+    verschuif = rng.integers(24 * 5, len(pw) - 24 * 5, size=VERSIES)
+    s_toeval = np.array([score(pad(o, s, gehouden(np.roll(pw, int(k)), kan), kant)) for k in verschuif])
+    uit["eis5_even_goed"] = int((s_toeval <= s_echt).sum())
+    uit["eis5"] = uit["eis5_even_goed"] <= HOOGUIT
+    uit["geslaagd"] = bool(uit["lat"] and uit["eis5"])
+    uit["oordeel"] = "geslaagd" if uit["geslaagd"] else "gezakt"
+    return uit
+
+
+# ---------------------------------------------------------------- data
+
+def lees_csv(pad_: str, begin: date, eind: date, voor_dagen: int = 90):
+    """Uurkaarsen met handel (volume > 0) van BEGIN - voorgeschiedenis tot en met EIND. Leest niets na EIND."""
+    t, o, c = [], [], []
+    van = begin - timedelta(days=voor_dagen)
+    with open(pad_) as f:
+        for r in csv.DictReader(f):
+            tt = datetime.fromisoformat(r["tijd_utc"].replace("Z", "+00:00"))
+            if tt.date() > eind:
+                break
+            if tt.date() < van or float(r["bied_volume"]) == 0:
+                continue
+            t.append(tt)
+            o.append(float(r["bied_open"]))
+            c.append(float(r["bied_slot"]))
+    ams = [x.astimezone(AMS) for x in t]
+    start = next(i for i, x in enumerate(t) if x.date() >= begin)
+    return (np.array(o), np.array(c), np.array([x.hour for x in ams]), np.array([x.weekday() for x in ams]), start)
+
+
+def kunstmatige_markt(zaad: int, jaren: int = 11, metaal: str = "goud"):
+    """Toevalsmarkt zonder voorsprong: uurrendementen normaal, beweeglijkheid per uur van de dag zoals goud ongeveer,
+    lichte opwaartse drift (vasthouden positief), dikke staarten via willekeurige beweeglijkheidsperiodes."""
+    rng = np.random.default_rng(zaad)
+    n = jaren * 52 * 5 * 24
+    uur_utc = np.arange(n) % 24
+    dag = np.arange(n) // 24
+    weekdag = dag % 5
+    basis = 0.0012 if metaal == "goud" else 0.0022
+    profiel = np.where((uur_utc >= 12) & (uur_utc <= 17), 1.6, np.where((uur_utc >= 7) & (uur_utc < 12), 1.2, 0.7))
+    regime = np.repeat(np.exp(rng.normal(0, 0.35, n // (24 * 20) + 1)), 24 * 20)[:n]
+    r = rng.normal(0.04 / (52 * 5 * 24), 1, n) * basis * profiel * regime
+    slot = 1000 * np.exp(np.cumsum(r))
+    open_ = np.r_[1000, slot[:-1]]
+    uur_ams = (uur_utc + 1) % 24
+    start = 24 * 5 * 13  # een kwartaal voorgeschiedenis
+    return open_, slot, uur_ams, weekdag, start
+
+
+def main(a: list[str]) -> int:
+    if a[0] == "kunstmatig":
+        markten = 100
+        if "--markten" in a:
+            markten = int(a[a.index("--markten") + 1])
+            a = a[: a.index("--markten")]
+        for regel in a[1:]:
+            lat = geslaagd = geen = 0
+            for z in range(markten):
+                o, s, u, wd, st = kunstmatige_markt(z)
+                x = zeef(regel, o, s, u, wd, st, "goud", rng=np.random.default_rng(z), snel=True)
+                geen += "geen oordeel" in x["oordeel"]
+                lat += bool(x.get("lat"))
+                geslaagd += bool(x.get("geslaagd"))
+            print(json.dumps({"regel": regel, "markten": markten, "zonder_oordeel": geen, "lat": lat, "geslaagd": geslaagd}))
+        return 0
+    csv_, begin, eind, metaal = a[1], date.fromisoformat(a[2]), date.fromisoformat(a[3]), a[4]
+    o, s, u, wd, st = lees_csv(csv_, begin, eind)
+    for regel in a[5:]:
+        print(json.dumps(zeef(regel, o, s, u, wd, st, metaal), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
