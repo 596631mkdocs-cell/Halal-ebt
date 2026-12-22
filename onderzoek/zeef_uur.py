@@ -28,7 +28,7 @@ import numpy as np
 AMS = ZoneInfo("Europe/Amsterdam")
 RETOUR = {"goud": 0.0006, "zilver": 0.0012}
 VERSIES, HOOGUIT, BEHOUD, VAL_DEEL = 199, 9, 1.0, 0.75
-REGELS = ("U1", "U2", "U3", "U4", "U5")
+REGELS = ("U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10")
 
 
 # ---------------------------------------------------------------- regels: positie na elk uur (0 of 1)
@@ -49,10 +49,74 @@ def rol_max(x: np.ndarray, n: int) -> np.ndarray:
     return uit
 
 
+def rol_min(x: np.ndarray, n: int) -> np.ndarray:
+    return -rol_max(-x, n)
+
+
+def beweeglijkheid(slot: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """24-uurs beweeglijkheid en haar mediaan over de 1.440 uur ervoor (elke 24 uur bijgewerkt; nan in het begin)."""
+    n = len(slot)
+    r = np.diff(np.log(slot), prepend=np.log(slot[0]))
+    v = np.sqrt(np.convolve(r ** 2, np.ones(24), "full")[:n] / 24)
+    med = np.full(n, np.nan)
+    m = np.nan
+    for i in range(n):
+        if i >= 1440 and i % 24 == 0:
+            m = np.median(v[i - 1440:i])
+        med[i] = m
+    return v, med
+
+
 def wens(regel: str, slot: np.ndarray, uur_ams: np.ndarray) -> np.ndarray:
     """Gewenste positie na elk uur (alleen koersen tot en met dat uur). Begint 'in'."""
     n = len(slot)
     pos = np.ones(n)
+    if regel == "U6":  # beide remmen: uit zodra U1 of U3 uit staat
+        return np.minimum(wens("U1", slot, uur_ams), wens("U3", slot, uur_ams))
+    if regel == "U7":  # snelle daling: uit als het slot meer dan 2,5% onder dat van 24 uur eerder ligt, in zodra het erboven ligt
+        p = 1.0
+        for i in range(24, n):
+            r24 = slot[i] / slot[i - 24] - 1
+            if p == 1 and r24 < -0.025:
+                p = 0.0
+            elif p == 0 and r24 > 0:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U8":  # na een nachtdaling overdag uit: slot 08:00-uur > 1% onder het slot van het 16:00-uur ervoor
+        p, ref = 1.0, None
+        for i in range(n):
+            u = uur_ams[i]
+            if u == 16:
+                ref = slot[i]
+                p = 1.0
+            elif u == 8 and ref is not None and slot[i] / ref - 1 < -0.01:
+                p = 0.0
+            pos[i] = p
+        return pos
+    if regel == "U9":  # kanaal van 240 uur: uit onder het laagste slot van de 240 uur ervoor, in boven het hoogste
+        lo, hi = rol_min(slot, 240), rol_max(slot, 240)
+        p = 1.0
+        for i in range(241, n):
+            if p == 1 and slot[i] < lo[i - 1]:
+                p = 0.0
+            elif p == 0 and slot[i] > hi[i - 1]:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U10":  # onrustig en dalend: uit als beweeglijkheid > 1,5x mediaan en slot < EMA(24 uur);
+        v, med = beweeglijkheid(slot)  # weer in als beweeglijkheid < 1,2x mediaan of slot > 1,005 x EMA(24 uur)
+        e = ema(slot, 24)
+        p = 1.0
+        for i in range(n):
+            if np.isnan(med[i]):
+                continue
+            if p == 1 and v[i] > 1.5 * med[i] and slot[i] < e[i]:
+                p = 0.0
+            elif p == 0 and (v[i] < 1.2 * med[i] or slot[i] > 1.005 * e[i]):
+                p = 1.0
+            pos[i] = p
+        return pos
     if regel == "U1":  # trend met zone: uit onder 0,995 x EMA(120 uur), weer in boven 1,005 x EMA
         e = ema(slot, 120)
         p = 1.0
