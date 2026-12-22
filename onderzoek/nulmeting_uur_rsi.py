@@ -50,7 +50,7 @@ def main(csv_, uitmap):
     samen = {"regels": 400, "lat": sum(bool(x.get("lat")) for x in rijen),
              "geslaagd": sum(bool(x.get("geslaagd")) for x in rijen), "rendement_mediaan": ren[200],
              "rendement_beste": ren[-1], "val_mediaan": sorted(x["val"] for x in rijen)[200],
-             "beter_rendement_dan_U14": sum(x["rendement"] >= 0.4729 for x in rijen)}
+             "beter_rendement_dan_U14": int(sum(x["rendement"] >= 0.4729 for x in rijen))}
     print(json.dumps(samen))
     with open(os.path.join(uitmap, "n4-samenvatting.json"), "w") as f:
         json.dump(samen, f)
