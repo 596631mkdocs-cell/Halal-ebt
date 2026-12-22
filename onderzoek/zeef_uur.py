@@ -28,7 +28,7 @@ import numpy as np
 AMS = ZoneInfo("Europe/Amsterdam")
 RETOUR = {"goud": 0.0006, "zilver": 0.0012}
 VERSIES, HOOGUIT, BEHOUD, VAL_DEEL = 199, 9, 1.0, 0.75
-REGELS = ("U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10")
+REGELS = ("U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15")
 
 
 # ---------------------------------------------------------------- regels: positie na elk uur (0 of 1)
@@ -71,6 +71,56 @@ def wens(regel: str, slot: np.ndarray, uur_ams: np.ndarray) -> np.ndarray:
     """Gewenste positie na elk uur (alleen koersen tot en met dat uur). Begint 'in'."""
     n = len(slot)
     pos = np.ones(n)
+    if regel == "U11":  # schommelstop: uit onder (hoogste slot 240 uur) - 40 x gemiddelde absolute uurverandering
+        d = np.abs(np.diff(slot, prepend=slot[0]))  # van 240 uur; weer in bij een nieuw hoogste slot van 120 uur
+        gem = np.convolve(d, np.ones(240), "full")[:n] / 240
+        h240, h120 = rol_max(slot, 240), rol_max(slot, 120)
+        p = 1.0
+        for i in range(241, n):
+            if p == 1 and slot[i] < h240[i] - 40 * gem[i]:
+                p = 0.0
+            elif p == 0 and slot[i] >= h120[i]:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U12":  # bevestiging: alleen uit als U9 (kanaal) en U1 (trend met zone) allebei uit staan
+        return np.maximum(wens("U9", slot, uur_ams), wens("U1", slot, uur_ams))
+    if regel == "U13":  # zware beursdag: daalt het slot van het 16:00-uur > 1,5% onder het slot van het 08:00-uur,
+        p, ref8, wacht = 1.0, None, 0  # dan uit (uitvoering 17:00) en 48 uur later weer in
+        for i in range(n):
+            u = uur_ams[i]
+            if wacht > 0:
+                wacht -= 1
+                if wacht == 0:
+                    p = 1.0
+            if u == 8:
+                ref8 = slot[i]
+            elif u == 16 and ref8 is not None and p == 1 and slot[i] / ref8 - 1 < -0.015:
+                p, wacht = 0.0, 48
+            pos[i] = p
+        return pos
+    if regel == "U14":  # paniek: uit als de RSI(14 uur) onder 20 zakt, weer in als hij boven 50 komt
+        r = np.diff(slot, prepend=slot[0])
+        winst, verlies = ema(np.maximum(r, 0), 27), ema(np.maximum(-r, 0), 27)
+        rsi = 100 - 100 / (1 + winst / np.maximum(verlies, 1e-12))
+        p = 1.0
+        for i in range(n):
+            if p == 1 and rsi[i] < 20:
+                p = 0.0
+            elif p == 0 and rsi[i] > 50:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U15":  # twee snelheden: uit als 24 uur negatief en 240 uur meer dan 3% negatief; in als 24 uur > +1%
+        p = 1.0
+        for i in range(241, n):
+            r24, r240 = slot[i] / slot[i - 24] - 1, slot[i] / slot[i - 240] - 1
+            if p == 1 and r24 < 0 and r240 < -0.03:
+                p = 0.0
+            elif p == 0 and r24 > 0.01:
+                p = 1.0
+            pos[i] = p
+        return pos
     if regel == "U6":  # beide remmen: uit zodra U1 of U3 uit staat
         return np.minimum(wens("U1", slot, uur_ams), wens("U3", slot, uur_ams))
     if regel == "U7":  # snelle daling: uit als het slot meer dan 2,5% onder dat van 24 uur eerder ligt, in zodra het erboven ligt
