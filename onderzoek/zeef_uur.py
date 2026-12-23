@@ -28,7 +28,8 @@ import numpy as np
 AMS = ZoneInfo("Europe/Amsterdam")
 RETOUR = {"goud": 0.0006, "zilver": 0.0012}
 VERSIES, HOOGUIT, BEHOUD, VAL_DEEL = 199, 9, 1.0, 0.75
-REGELS = ("U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17", "U18", "U19", "U20", "U21", "U22")
+REGELS = tuple(f"U{i}" for i in range(1, 28))
+_CONTEXT: dict[str, np.ndarray] = {}  # weekdag en volume voor de regels die ze nodig hebben (U23, U24)
 
 
 # ---------------------------------------------------------------- regels: positie na elk uur (0 of 1)
@@ -71,6 +72,69 @@ def wens(regel: str, slot: np.ndarray, uur_ams: np.ndarray) -> np.ndarray:
     """Gewenste positie na elk uur (alleen koersen tot en met dat uur). Begint 'in'."""
     n = len(slot)
     pos = np.ones(n)
+    if regel == "U23":  # volumeschok omlaag: uur met > 4x mediaan-volume (240 uur) en een daling > 0,5% -> uit; 24 uur later in
+        vol = _CONTEXT["volume"]
+        p, wacht = 1.0, 0
+        for i in range(241, n):
+            if wacht > 0:
+                wacht -= 1
+                if wacht == 0:
+                    p = 1.0
+            if i % 24 == 0 or i == 241:
+                med = np.median(vol[i - 240:i])
+            if p == 1 and vol[i] > 4 * med and slot[i] / slot[i - 1] - 1 < -0.005:
+                p, wacht = 0.0, 24
+            pos[i] = p
+        return pos
+    if regel == "U24":  # maandaggat omlaag: ligt het eerste slot van maandag > 1% onder het laatste slot van vrijdag,
+        wd = _CONTEXT["weekdag"]  # dan uit tot na het uur 16:00 op dinsdag
+        p, vrijdag = 1.0, None
+        for i in range(1, n):
+            if wd[i] == 4:
+                vrijdag = slot[i]
+            if wd[i] == 0 and wd[i - 1] != 0 and vrijdag is not None and slot[i] / vrijdag - 1 < -0.01:
+                p = 0.0
+            if wd[i] == 1 and uur_ams[i] == 16:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U25":  # trendend en dalend: autocorrelatie (vertraging 1) van uurrendementen over 240 uur > 0,05 en
+        lr = np.diff(np.log(slot), prepend=np.log(slot[0]))  # 24-uursrendement < -1% -> uit; in als 24 uur > 0
+        p = 1.0
+        for i in range(241, n):
+            if i % 24 == 0 or i == 241:
+                a, b = lr[i - 239:i + 1], lr[i - 240:i]
+                ac = np.corrcoef(a, b)[0, 1]
+            r24 = slot[i] / slot[i - 24] - 1
+            if p == 1 and ac > 0.05 and r24 < -0.01:
+                p = 0.0
+            elif p == 0 and r24 > 0:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U26":  # scheefheid: scheefheid van uurrendementen over 480 uur < -1 -> uit; > -0,25 -> in
+        lr = np.diff(np.log(slot), prepend=np.log(slot[0]))
+        p = 1.0
+        for i in range(481, n):
+            if i % 24 == 0 or i == 481:
+                x = lr[i - 479:i + 1]
+                sk = ((x - x.mean()) ** 3).mean() / (x.std() ** 3 + 1e-18)
+            if p == 1 and sk < -1:
+                p = 0.0
+            elif p == 0 and sk > -0.25:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U27":  # diep dal: uit als het slot meer dan 10% onder het hoogste slot van 1.440 uur ligt; in boven 7%
+        hi = rol_max(slot, 1440)
+        p = 1.0
+        for i in range(1440, n):
+            if p == 1 and slot[i] < 0.90 * hi[i]:
+                p = 0.0
+            elif p == 0 and slot[i] > 0.93 * hi[i]:
+                p = 1.0
+            pos[i] = p
+        return pos
     if regel in ("U18", "U20"):
         def sma(x, k):
             c = np.cumsum(np.r_[0.0, x])
@@ -357,6 +421,7 @@ def zeef(regel: str, open_: np.ndarray, slot: np.ndarray, uur_ams: np.ndarray, w
     """Zeef op de uren vanaf ``start`` (de uren ervoor zijn voorgeschiedenis voor de regel)."""
     rng = rng or np.random.default_rng(0)
     kant = RETOUR[metaal] / 2
+    _CONTEXT["weekdag"] = weekdag
     pw = wens(regel, slot, uur_ams)[start:]
     o, s, u, wd = open_[start:], slot[start:], uur_ams[start:], weekdag[start:]
     kan = uitvoerbaar(u, wd)
@@ -397,7 +462,7 @@ def zeef(regel: str, open_: np.ndarray, slot: np.ndarray, uur_ams: np.ndarray, w
 
 def lees_csv(pad_: str, begin: date, eind: date, voor_dagen: int = 90):
     """Uurkaarsen met handel (volume > 0) van BEGIN - voorgeschiedenis tot en met EIND. Leest niets na EIND."""
-    t, o, c = [], [], []
+    t, o, c, v = [], [], [], []
     van = begin - timedelta(days=voor_dagen)
     with open(pad_) as f:
         for r in csv.DictReader(f):
@@ -409,6 +474,8 @@ def lees_csv(pad_: str, begin: date, eind: date, voor_dagen: int = 90):
             t.append(tt)
             o.append(float(r["bied_open"]))
             c.append(float(r["bied_slot"]))
+            v.append(float(r["bied_volume"]))
+    _CONTEXT["volume"] = np.array(v)
     ams = [x.astimezone(AMS) for x in t]
     start = next(i for i, x in enumerate(t) if x.date() >= begin)
     return (np.array(o), np.array(c), np.array([x.hour for x in ams]), np.array([x.weekday() for x in ams]), start)
@@ -427,6 +494,7 @@ def kunstmatige_markt(zaad: int, jaren: int = 11, metaal: str = "goud"):
     regime = np.repeat(np.exp(rng.normal(0, 0.35, n // (24 * 20) + 1)), 24 * 20)[:n]
     r = rng.normal(0.04 / (52 * 5 * 24), 1, n) * basis * profiel * regime
     slot = 1000 * np.exp(np.cumsum(r))
+    _CONTEXT["volume"] = profiel * regime * np.exp(rng.normal(0, 0.5, n)) * (1 + 50 * np.abs(r))
     open_ = np.r_[1000, slot[:-1]]
     uur_ams = (uur_utc + 1) % 24
     start = 24 * 5 * 13  # een kwartaal voorgeschiedenis
