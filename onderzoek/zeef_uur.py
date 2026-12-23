@@ -28,7 +28,7 @@ import numpy as np
 AMS = ZoneInfo("Europe/Amsterdam")
 RETOUR = {"goud": 0.0006, "zilver": 0.0012}
 VERSIES, HOOGUIT, BEHOUD, VAL_DEEL = 199, 9, 1.0, 0.75
-REGELS = ("U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15")
+REGELS = ("U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17")
 
 
 # ---------------------------------------------------------------- regels: positie na elk uur (0 of 1)
@@ -71,6 +71,43 @@ def wens(regel: str, slot: np.ndarray, uur_ams: np.ndarray) -> np.ndarray:
     """Gewenste positie na elk uur (alleen koersen tot en met dat uur). Begint 'in'."""
     n = len(slot)
     pos = np.ones(n)
+    if regel in ("U16", "U17"):  # fase uit de laatste 480 uur: kracht = rendement 480 uur / (uurbeweeglijkheid x wortel 480)
+        lr = np.diff(np.log(slot), prepend=np.log(slot[0]))
+        sd = np.sqrt(np.convolve(lr ** 2, np.ones(480), "full")[:n] / 480)
+        r = np.diff(slot, prepend=slot[0])
+        winst, verlies = ema(np.maximum(r, 0), 27), ema(np.maximum(-r, 0), 27)
+        rsi = 100 - 100 / (1 + winst / np.maximum(verlies, 1e-12))
+        e = ema(slot, 120)
+        lo, hi = rol_min(slot, 240), rol_max(slot, 240)
+        p = 1.0
+        for i in range(481, n):
+            kracht = np.log(slot[i] / slot[i - 480]) / (sd[i] * np.sqrt(480) + 1e-12)
+            fase = "op" if kracht > 1 else ("af" if kracht < -1 else "vlak")
+            if regel == "U16":
+                if fase == "op":  # X: in blijven, alleen uit bij paniek (RSI < 20), terug boven 50
+                    if p == 1 and rsi[i] < 20:
+                        p = 0.0
+                    elif p == 0 and rsi[i] > 50:
+                        p = 1.0
+                elif fase == "af":  # Y: alleen in boven 1,005 x EMA(120 uur), uit onder 0,995 x
+                    if p == 1 and slot[i] < 0.995 * e[i]:
+                        p = 0.0
+                    elif p == 0 and slot[i] > 1.005 * e[i]:
+                        p = 1.0
+                else:  # Z: terugveren: in als RSI < 35, uit als RSI > 65
+                    if p == 0 and rsi[i] < 35:
+                        p = 1.0
+                    elif p == 1 and rsi[i] > 65:
+                        p = 0.0
+            else:  # U17: twee fasen: stijgend = in; anders kanaal van 240 uur
+                if fase == "op":
+                    p = 1.0
+                elif p == 1 and slot[i] < lo[i - 1]:
+                    p = 0.0
+                elif p == 0 and slot[i] > hi[i - 1]:
+                    p = 1.0
+            pos[i] = p
+        return pos
     if regel == "U11":  # schommelstop: uit onder (hoogste slot 240 uur) - 40 x gemiddelde absolute uurverandering
         d = np.abs(np.diff(slot, prepend=slot[0]))  # van 240 uur; weer in bij een nieuw hoogste slot van 120 uur
         gem = np.convolve(d, np.ones(240), "full")[:n] / 240
