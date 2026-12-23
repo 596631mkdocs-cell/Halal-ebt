@@ -28,7 +28,7 @@ import numpy as np
 AMS = ZoneInfo("Europe/Amsterdam")
 RETOUR = {"goud": 0.0006, "zilver": 0.0012}
 VERSIES, HOOGUIT, BEHOUD, VAL_DEEL = 199, 9, 1.0, 0.75
-REGELS = ("U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17")
+REGELS = ("U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8", "U9", "U10", "U11", "U12", "U13", "U14", "U15", "U16", "U17", "U18", "U19", "U20", "U21", "U22")
 
 
 # ---------------------------------------------------------------- regels: positie na elk uur (0 of 1)
@@ -71,6 +71,59 @@ def wens(regel: str, slot: np.ndarray, uur_ams: np.ndarray) -> np.ndarray:
     """Gewenste positie na elk uur (alleen koersen tot en met dat uur). Begint 'in'."""
     n = len(slot)
     pos = np.ones(n)
+    if regel in ("U18", "U20"):
+        def sma(x, k):
+            c = np.cumsum(np.r_[0.0, x])
+            uit = np.full(len(x), np.nan)
+            uit[k - 1:] = (c[k:] - c[:-k]) / k
+            return uit
+        p = 1.0
+        if regel == "U18":  # Bollinger: uit onder gemiddelde(120) - 2 sd(120), weer in boven het gemiddelde
+            m = sma(slot, 120)
+            sd = np.sqrt(np.maximum(sma(slot ** 2, 120) - m ** 2, 0))
+            for i in range(120, n):
+                if p == 1 and slot[i] < m[i] - 2 * sd[i]:
+                    p = 0.0
+                elif p == 0 and slot[i] > m[i]:
+                    p = 1.0
+                pos[i] = p
+        else:  # U20: kruising: uit als gemiddelde(24) onder gemiddelde(240), in erboven
+            k, l = sma(slot, 24), sma(slot, 240)
+            for i in range(240, n):
+                p = 0.0 if k[i] < l[i] else 1.0
+                pos[i] = p
+        return pos
+    if regel == "U19":  # MACD op uren (48, 104, signaal 36): uit als MACD < signaal en MACD < 0, in als MACD > signaal
+        macd = ema(slot, 48) - ema(slot, 104)
+        sig = ema(macd, 36)
+        p = 1.0
+        for i in range(104, n):
+            if p == 1 and macd[i] < sig[i] and macd[i] < 0:
+                p = 0.0
+            elif p == 0 and macd[i] > sig[i]:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U21":  # stochastiek 240 uur: uit als %K < 10, in als %K > 50
+        lo, hi = rol_min(slot, 240), rol_max(slot, 240)
+        p = 1.0
+        for i in range(240, n):
+            k = 100 * (slot[i] - lo[i]) / max(hi[i] - lo[i], 1e-12)
+            if p == 1 and k < 10:
+                p = 0.0
+            elif p == 0 and k > 50:
+                p = 1.0
+            pos[i] = p
+        return pos
+    if regel == "U22":  # schokuur: uit als één uur meer dan 1,2% zakt; weer in als het slot boven het slot vóór dat uur komt
+        p, ref = 1.0, None
+        for i in range(1, n):
+            if p == 1 and slot[i] / slot[i - 1] - 1 < -0.012:
+                p, ref = 0.0, slot[i - 1]
+            elif p == 0 and slot[i] > ref:
+                p = 1.0
+            pos[i] = p
+        return pos
     if regel in ("U16", "U17"):  # fase uit de laatste 480 uur: kracht = rendement 480 uur / (uurbeweeglijkheid x wortel 480)
         lr = np.diff(np.log(slot), prepend=np.log(slot[0]))
         sd = np.sqrt(np.convolve(lr ** 2, np.ones(480), "full")[:n] / 480)
