@@ -13,7 +13,7 @@ Opzet (vast voor elke U-regel):
   verschoven versies van dezelfde positiereeks. Heeft vasthouden geen positief rendement, dan geen oordeel.
 
     python onderzoek/zeef_uur.py kunstmatig REGEL [REGEL ...] [--markten N]   # slaagkans op toevalsmarkten
-    python onderzoek/zeef_uur.py echt CSV BEGIN EIND METAAL REGEL [REGEL ...]  # METAAL = goud | zilver
+    python onderzoek/zeef_uur.py echt CSV BEGIN EIND METAAL REGEL [REGEL ...] [--afwikkeling DAGEN]  # METAAL = goud | zilver
 """
 from __future__ import annotations
 
@@ -389,17 +389,28 @@ def uitvoerbaar(uur_ams: np.ndarray, weekdag: np.ndarray) -> np.ndarray:
     return (uur_ams >= 9) & (uur_ams <= 17) & (weekdag < 5)
 
 
-def gehouden(pos_wens: np.ndarray, kan: np.ndarray) -> np.ndarray:
-    """Positie tijdens uur i (open -> slot): wat na uur i-1 gewenst was, maar alleen gewijzigd in een uitvoerbaar uur."""
+def gehouden(pos_wens: np.ndarray, kan: np.ndarray, dagnr: np.ndarray | None = None, afwikkeling: int = 0) -> np.ndarray:
+    """Positie tijdens uur i (open -> slot): wat na uur i-1 gewenst was, maar alleen gewijzigd in een uitvoerbaar uur.
+
+    ``afwikkeling`` > 0: na een transactie op beursdag d mag de volgende pas op beursdag d + afwikkeling (de vorige moet
+    afgewikkeld zijn; Al Qalam-rapport WisdomTree, juni 2026). ``dagnr`` telt de beursdagen per uur."""
     n = len(pos_wens)
     h = np.empty(n)
     p = pos_wens[0]
     h[0] = p
+    vrij = -1
     for i in range(1, n):
-        if kan[i] and pos_wens[i - 1] != p:
+        if kan[i] and pos_wens[i - 1] != p and (afwikkeling == 0 or dagnr[i] >= vrij):
             p = pos_wens[i - 1]
+            if afwikkeling:
+                vrij = dagnr[i] + afwikkeling
         h[i] = p
     return h
+
+
+def beursdagen(weekdag: np.ndarray) -> np.ndarray:
+    """Volgnummer van de (week)dag per uur: telt op bij elke wissel van weekdag."""
+    return np.cumsum(np.r_[0, (np.diff(weekdag) != 0).astype(int)])
 
 
 def pad(open_: np.ndarray, slot: np.ndarray, h: np.ndarray, kant: float) -> np.ndarray:
@@ -417,7 +428,7 @@ def val(w: np.ndarray) -> float:
 
 
 def zeef(regel: str, open_: np.ndarray, slot: np.ndarray, uur_ams: np.ndarray, weekdag: np.ndarray, start: int,
-         metaal: str, rng=None, snel: bool = False) -> dict:
+         metaal: str, rng=None, snel: bool = False, afwikkeling: int = 0) -> dict:
     """Zeef op de uren vanaf ``start`` (de uren ervoor zijn voorgeschiedenis voor de regel)."""
     rng = rng or np.random.default_rng(0)
     kant = RETOUR[metaal] / 2
@@ -425,12 +436,13 @@ def zeef(regel: str, open_: np.ndarray, slot: np.ndarray, uur_ams: np.ndarray, w
     pw = wens(regel, slot, uur_ams)[start:]
     o, s, u, wd = open_[start:], slot[start:], uur_ams[start:], weekdag[start:]
     kan = uitvoerbaar(u, wd)
-    h = gehouden(pw, kan)
+    dn = beursdagen(wd)
+    h = gehouden(pw, kan, dn, afwikkeling)
     w = pad(o, s, h, kant)
     hold = pad(o, s, np.ones(len(s)), kant)
     ren, ren_h = w[-1] - 1, hold[-1] - 1
     jaren = len(s) / (24 * 5 * 52)
-    uit = {"regel": regel, "metaal": metaal, "uren": len(s), "rendement": ren, "rendement_vasthouden": ren_h,
+    uit = {"regel": regel, "metaal": metaal, "uren": len(s), "afwikkeling_dagen": afwikkeling, "rendement": ren, "rendement_vasthouden": ren_h,
            "val": val(w), "val_vasthouden": val(hold), "deel_in": float(h.mean()),
            "retour_per_jaar": float(np.abs(np.diff(h)).sum() / 2 / jaren)}
     if ren_h <= 0:
@@ -450,7 +462,7 @@ def zeef(regel: str, open_: np.ndarray, slot: np.ndarray, uur_ams: np.ndarray, w
         return uit
     s_echt = score(w)
     verschuif = rng.integers(24 * 5, len(pw) - 24 * 5, size=VERSIES)
-    s_toeval = np.array([score(pad(o, s, gehouden(np.roll(pw, int(k)), kan), kant)) for k in verschuif])
+    s_toeval = np.array([score(pad(o, s, gehouden(np.roll(pw, int(k)), kan, dn, afwikkeling), kant)) for k in verschuif])
     uit["eis5_even_goed"] = int((s_toeval <= s_echt).sum())
     uit["eis5"] = uit["eis5_even_goed"] <= HOOGUIT
     uit["geslaagd"] = bool(uit["lat"] and uit["eis5"])
@@ -517,10 +529,14 @@ def main(a: list[str]) -> int:
                 geslaagd += bool(x.get("geslaagd"))
             print(json.dumps({"regel": regel, "markten": markten, "zonder_oordeel": geen, "lat": lat, "geslaagd": geslaagd}))
         return 0
+    afw = 0
+    if "--afwikkeling" in a:
+        afw = int(a[a.index("--afwikkeling") + 1])
+        a = a[: a.index("--afwikkeling")]
     csv_, begin, eind, metaal = a[1], date.fromisoformat(a[2]), date.fromisoformat(a[3]), a[4]
     o, s, u, wd, st = lees_csv(csv_, begin, eind)
     for regel in a[5:]:
-        print(json.dumps(zeef(regel, o, s, u, wd, st, metaal), ensure_ascii=False))
+        print(json.dumps(zeef(regel, o, s, u, wd, st, metaal, afwikkeling=afw), ensure_ascii=False))
     return 0
 
 
