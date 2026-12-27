@@ -200,8 +200,22 @@ def nav_reeksen(data: str | Path) -> dict[str, list[tuple[date, float]]]:
     return {naam: laders.wisdomtree_nav(data / pad)[1] for naam, (_, _, pad) in METALEN.items()}
 
 
+def in_euro(data: str | Path, nav: dict[str, list[tuple[date, float]]]) -> dict[str, list[tuple[date, float]]]:
+    """De NAV in euro met de ECB-koers van die dag, precies zoals de zeef (onderzoek/zeef_metalen.py) rekent."""
+    eurusd = laders.ecb_reeks(Path(data) / "data-live" / "ecb" / "eurusd.csv", "eurusd")
+    return {naam: [(k.tijd.date(), k.slot) for k in laders.in_euro(naam, nav[naam], eurusd)] for naam in NAMEN}
+
+
+def rendementen_in_euro(nav_euro: dict[str, list[tuple[date, float]]], koersen: list[dict]) -> dict[str, list[float]]:
+    """Dagrendementen in euro voor P5 tot en met P8, die in euro getest zijn.
+
+    De NAV per stuk in euro en de beurskoers van de ETC zijn dezelfde grootheid. De overgang tussen beide telt dus mee.
+    """
+    return {n: dagrendementen([w for _, w in nav_euro[n]] + [k["prijzen"][n] for k in koersen if n in k["prijzen"]]) for n in NAMEN}
+
+
 def rendementen_uit(nav: dict[str, list[tuple[date, float]]], koersen: list[dict]) -> dict[str, list[float]]:
-    """Dagrendementen uit de NAV tot de laatste NAV-datum, daarna uit de vastgelegde dagkoersen.
+    """Dagrendementen uit de NAV tot de laatste NAV-datum, daarna uit de vastgelegde dagkoersen (P1, P3 en P4).
 
     De sprong van NAV (dollar) naar eigen koers (euro) telt niet mee, en dagen zonder koers ook niet.
     """
@@ -303,13 +317,21 @@ def lees_prijzen(bron: Trading212 | None = None) -> tuple[datetime, dict[str, fl
     return binnen, prijzen
 
 
+def beurs_open(dag: date) -> bool:
+    """Zijn Euronext Amsterdam (goud, zilver) en Xetra (platina, palladium) allebei open?
+
+    Beide sluiten op dezelfde feestdagen als TARGET; Xetra ook op 24 en 31 december.
+    """
+    return laders.is_target_werkdag(dag) and (dag.month, dag.day) not in {(12, 24), (12, 31)}
+
+
 def draai(data: str | Path, staat: str | Path, nu: datetime, prijzen: dict[str, float] | None) -> dict:
     """Eén run: de dagkoersen, de beslissing van de maand, de waarde van de dag. Geeft een korte melding terug."""
     staat = Path(staat)
     dag = nu.date()
     if dag < EERSTE_DAG:
         return {"melding": "nog niet begonnen"}
-    if dag.weekday() >= 5:
+    if not beurs_open(dag):  # een oude slotkoers op een feestdag is geen nieuwe koers: beslissen en handelen wacht
         return {"melding": "geen handelsdag"}
     if prijzen is None:
         return {"melding": "geen volledige koers", "open": True}
@@ -333,7 +355,8 @@ def draai(data: str | Path, staat: str | Path, nu: datetime, prijzen: dict[str, 
         besluit = None
         if not boek or boek[-1]["maand"] != maand:
             if regel in ("P1", "P3", "P4", "P5", "P6", "P7", "P8"):
-                rend = rendementen_uit(nav_reeksen(data), koersen[:-1])
+                nav = nav_reeksen(data)
+                rend = rendementen_in_euro(in_euro(data, nav), koersen[:-1]) if regel in LATER else rendementen_uit(nav, koersen[:-1])
                 doel = {"P1": gewichten_p1, "P3": gewichten_p3, "P4": gewichten_p4, "P5": gewichten_p5, "P6": gewichten_p6,
                         "P7": gewichten_p7, "P8": gewichten_p8}[regel](rend)
             else:
@@ -377,7 +400,8 @@ def meet(staat: str | Path, tot: date | None = None) -> dict:
             eerste = next((x["dag"] for x in boeken[regel] if tot is None or date.fromisoformat(x["dag"]) <= tot), None)
             mrijen = [x for x in boeken["mandje"] if x["dag"] >= eerste and (tot is None or date.fromisoformat(x["dag"]) <= tot)] if eerste else []
             if mrijen:
-                w = [x["waarde"] / mrijen[0]["waarde"] * START_EURO for x in mrijen]
+                # ook het mandje betaalt zijn aankoop, net als de regel en net als in de zeef
+                w = [x["waarde"] / mrijen[0]["waarde"] * START_EURO / (1 + KOSTEN) for x in mrijen]
                 m = {"dagen": len(w), "rendement": w[-1] / START_EURO - 1.0, "diepste_val": grootste_val([START_EURO] + w)}
         if r and m:
             vast = m["rendement"]

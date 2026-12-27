@@ -7,6 +7,15 @@ import pytest
 from halal_ebt import papier
 from halal_ebt.kern import UTC
 
+ECHTE_OMREKENING = papier.in_euro
+
+
+@pytest.fixture(autouse=True)
+def _wisselkoers_een(monkeypatch):
+    """De runproeven gebruiken een verzonnen NAV zonder ECB-bestand; de omrekening zelf heeft een eigen test."""
+    monkeypatch.setattr(papier, "in_euro", lambda data, nav: nav)
+
+
 PRIJZEN = {"goud": 100.0, "zilver": 20.0, "platina": 50.0, "palladium": 40.0}
 
 
@@ -154,3 +163,52 @@ def test_p8_meet_met_de_ruimere_lat(tmp_path):
             papier._voeg_toe(tmp_path / f"kasboek-{regel}.jsonl", {"dag": dag, "waarde": w})
     uit = papier.meet(tmp_path)
     assert uit["P8"]["rustig"] and not uit["P7"]["rustig"]  # val 8 tegen 10 procent: wel binnen 85, niet binnen 75 procent
+
+
+@pytest.mark.parametrize("dag", ["2026-12-24", "2026-12-25", "2026-12-31", "2027-01-01", "2027-03-26", "2027-03-29"])
+def test_feestdag_telt_niet_ook_niet_met_een_andere_koers(tmp_path, monkeypatch, dag):
+    monkeypatch.setattr(papier, "nav_reeksen", lambda data: {n: [(date(2020, 1, 1), 100.0 + (i % 3)) for i in range(400)] for n in papier.NAMEN})
+    papier.draai("x", tmp_path, datetime(2026, 12, 14, 9, tzinfo=UTC), PRIJZEN)
+    d = date.fromisoformat(dag)
+    uit = papier.draai("x", tmp_path, datetime(d.year, d.month, d.day, 9, tzinfo=UTC), {**PRIJZEN, "goud": 101.0})
+    assert uit["melding"] == "geen handelsdag"
+    assert len(papier._lees(tmp_path / "koersen.jsonl")) == 1
+
+
+def test_januari_beslist_op_de_eerste_open_beursdag(tmp_path, monkeypatch):
+    monkeypatch.setattr(papier, "nav_reeksen", lambda data: {n: [(date(2020, 1, 1), 100.0 + (i % 3)) for i in range(400)] for n in papier.NAMEN})
+    papier.draai("x", tmp_path, datetime(2026, 12, 30, 9, tzinfo=UTC), PRIJZEN)
+    papier.draai("x", tmp_path, datetime(2027, 1, 1, 9, tzinfo=UTC), {**PRIJZEN, "goud": 101.0})
+    uit = papier.draai("x", tmp_path, datetime(2027, 1, 4, 9, tzinfo=UTC), {**PRIJZEN, "goud": 102.0})
+    assert all(uit["nieuw_besluit"][r] for r in papier.TE_BEOORDELEN)
+
+
+def test_dossier_in_euro_met_de_overgang_naar_de_beurskoers(tmp_path):
+    map_ = tmp_path / "data-live" / "ecb"
+    map_.mkdir(parents=True)
+    (map_ / "eurusd.csv").write_text("TIME_PERIOD,OBS_VALUE\n2026-12-01,1.0\n2026-12-02,1.25\n")
+    nav = {n: [(date(2026, 12, 1), 100.0), (date(2026, 12, 2), 100.0)] for n in papier.NAMEN}
+    r = papier.rendementen_in_euro(ECHTE_OMREKENING(tmp_path, nav), [{"prijzen": {n: 88.0 for n in papier.NAMEN}}])
+    assert r["goud"] == pytest.approx([-0.2, 0.1])  # 100 naar 80 euro door de dollar, daarna 80 naar 88 op de beurs
+
+
+def test_alleen_p5_tot_en_met_p8_lezen_het_dossier_in_euro(tmp_path, monkeypatch):
+    dollar, euro = {n: [0.0] for n in papier.NAMEN}, {n: [1.0] for n in papier.NAMEN}
+    monkeypatch.setattr(papier, "nav_reeksen", lambda data: {})
+    monkeypatch.setattr(papier, "rendementen_uit", lambda nav, koersen: dollar)
+    monkeypatch.setattr(papier, "rendementen_in_euro", lambda nav, koersen: euro)
+    gezien = {}
+    for i in (1, 3, 4, 5, 6, 7, 8):
+        monkeypatch.setattr(papier, f"gewichten_p{i}", lambda r, i=i: gezien.__setitem__(f"P{i}", r) or papier.gewichten_p2())
+    papier.draai("x", tmp_path, datetime(2027, 1, 4, 9, tzinfo=UTC), PRIJZEN)
+    assert {k for k, v in gezien.items() if v is euro} == set(papier.LATER)
+    assert {k for k, v in gezien.items() if v is dollar} == {"P1", "P3", "P4"}
+
+
+def test_later_begonnen_regel_en_mandje_betalen_allebei_hun_aankoop(tmp_path):
+    for regel, start, pad in (("mandje", 1050.0, (1.0, 0.9, 1.1)), ("P6", 1000.0 / 1.002, (1.0, 0.95, 1.1))):
+        for dag, groei in zip(("2027-01-04", "2027-01-05", "2027-01-06"), pad):
+            papier._voeg_toe(tmp_path / f"kasboek-{regel}.jsonl", {"dag": dag, "waarde": start * groei})
+    uit = papier.meet(tmp_path)["P6"]
+    assert uit["rendement"] == pytest.approx(1.1 / 1.002 - 1)
+    assert uit["rustig"]  # zelfde eindpunt als het mandje en een kleinere val
