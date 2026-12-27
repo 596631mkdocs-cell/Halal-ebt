@@ -28,7 +28,7 @@ import numpy as np
 AMS = ZoneInfo("Europe/Amsterdam")
 RETOUR = {"goud": 0.0006, "zilver": 0.0012}
 VERSIES, HOOGUIT, BEHOUD, VAL_DEEL = 199, 9, 1.0, 0.75
-REGELS = tuple(f"U{i}" for i in range(1, 28))
+REGELS = tuple(f"U{i}" for i in range(1, 33))
 _CONTEXT: dict[str, np.ndarray] = {}  # weekdag en volume voor de regels die ze nodig hebben (U23, U24)
 
 
@@ -72,6 +72,23 @@ def wens(regel: str, slot: np.ndarray, uur_ams: np.ndarray) -> np.ndarray:
     """Gewenste positie na elk uur (alleen koersen tot en met dat uur). Begint 'in'."""
     n = len(slot)
     pos = np.ones(n)
+    if regel in ("U28", "U29", "U30"):  # halve rem: zoals U9, U3, U14, maar 'uit' wordt 0,5 belegd in plaats van 0
+        return 0.5 + 0.5 * wens({"U28": "U9", "U29": "U3", "U30": "U14"}[regel], slot, uur_ams)
+    if regel == "U31":  # breedte in de tijd: van de laatste 10 blokken van 24 uur, hoeveel met een stijging?
+        p = 1.0  # >= 6 -> 1,0; 4-5 -> 0,75; <= 3 -> 0,5; elke 24 uur bijgewerkt
+        for i in range(241, n):
+            if i % 24 == 0:
+                op = sum(slot[i - 24 * k] > slot[i - 24 * (k + 1)] for k in range(10))
+                p = 1.0 if op >= 6 else (0.75 if op >= 4 else 0.5)
+            pos[i] = p
+        return pos
+    if regel == "U32":  # fase als U16 (kracht 480 uur, +-1): stijgend 1,0, zijwaarts 0,75, dalend 0,5
+        lr = np.diff(np.log(slot), prepend=np.log(slot[0]))
+        sd = np.sqrt(np.convolve(lr ** 2, np.ones(480), "full")[:n] / 480)
+        for i in range(481, n):
+            kracht = np.log(slot[i] / slot[i - 480]) / (sd[i] * np.sqrt(480) + 1e-12)
+            pos[i] = 1.0 if kracht > 1 else (0.5 if kracht < -1 else 0.75)
+        return pos
     if regel == "U23":  # volumeschok omlaag: uur met > 4x mediaan-volume (240 uur) en een daling > 0,5% -> uit; 24 uur later in
         vol = _CONTEXT["volume"]
         p, wacht = 1.0, 0
@@ -514,6 +531,10 @@ def kunstmatige_markt(zaad: int, jaren: int = 11, metaal: str = "goud"):
 
 
 def main(a: list[str]) -> int:
+    afw = 0
+    if "--afwikkeling" in a:
+        afw = int(a[a.index("--afwikkeling") + 1])
+        a = a[: a.index("--afwikkeling")] + a[a.index("--afwikkeling") + 2:]
     if a[0] == "kunstmatig":
         markten = 100
         if "--markten" in a:
@@ -523,16 +544,12 @@ def main(a: list[str]) -> int:
             lat = geslaagd = geen = 0
             for z in range(markten):
                 o, s, u, wd, st = kunstmatige_markt(z)
-                x = zeef(regel, o, s, u, wd, st, "goud", rng=np.random.default_rng(z), snel=True)
+                x = zeef(regel, o, s, u, wd, st, "goud", rng=np.random.default_rng(z), snel=True, afwikkeling=afw)
                 geen += "geen oordeel" in x["oordeel"]
                 lat += bool(x.get("lat"))
                 geslaagd += bool(x.get("geslaagd"))
             print(json.dumps({"regel": regel, "markten": markten, "zonder_oordeel": geen, "lat": lat, "geslaagd": geslaagd}))
         return 0
-    afw = 0
-    if "--afwikkeling" in a:
-        afw = int(a[a.index("--afwikkeling") + 1])
-        a = a[: a.index("--afwikkeling")]
     csv_, begin, eind, metaal = a[1], date.fromisoformat(a[2]), date.fromisoformat(a[3]), a[4]
     o, s, u, wd, st = lees_csv(csv_, begin, eind)
     for regel in a[5:]:
