@@ -9,6 +9,7 @@ Gebruik (PYTHONPATH=src):
   python onderzoek/zeef_historie.py kunstmatig [markten]   de rekensom vooraf
   python onderzoek/zeef_historie.py controle BESTAND DATA  gaten, uitschieters en vergelijking met de NAV; geen regeluitslag
   python onderzoek/zeef_historie.py echt BESTAND           de toets
+  python onderzoek/zeef_historie.py ruw BESTAND            beschrijvend: dezelfde regels zonder tikfouten te schrappen
   python onderzoek/zeef_historie.py nulmeting BESTAND      400 willekeurige regels langs dezelfde lat
 """
 from __future__ import annotations
@@ -169,8 +170,17 @@ def lees(bestand: str) -> dict[str, dict[date, float]]:
     return uit
 
 
-def tabel(reeksen: dict[str, dict[date, float]]) -> tuple[list[date], np.ndarray, np.ndarray]:
-    dagen = sorted(set.intersection(*[set(v) for v in reeksen.values()]))
+# Tikfouten in het bestand, geschrapt vóór de eerste poging (voor alle metalen). Twee gronden: de koers wijkt meer dan 6
+# procent af van de dag ervoor én erna, terwijl die twee binnen 3 procent van elkaar liggen en noch de ochtendfixing noch
+# de NAV hem bevestigt (of hij wijkt meer dan 25 procent af); of de NAV van WisdomTree wijkt meer dan 3 procent af.
+TIKFOUTEN = tuple(date.fromisoformat(d) for d in (
+    "2002-06-18", "2003-01-06", "2004-06-24", "2005-05-18", "2008-06-25",  # palladium
+    "2007-01-17", "2008-09-19", "2008-10-15",  # zilver
+    "2007-11-28", "2008-11-18", "2008-11-19", "2008-11-20", "2008-11-21"))  # goud
+
+
+def tabel(reeksen: dict[str, dict[date, float]], schrap: tuple[date, ...] = TIKFOUTEN) -> tuple[list[date], np.ndarray, np.ndarray]:
+    dagen = sorted(set.intersection(*[set(v) for v in reeksen.values()]) - set(schrap))
     return dagen, np.array([[reeksen[n][d] for n in METALEN] for d in dagen]), np.array([d.year * 12 + d.month for d in dagen])
 
 
@@ -249,9 +259,9 @@ def main(a: list[str]) -> int:
     if a[:1] == ["controle"] and len(a) == 3:
         controle(a[1], a[2])
         return 0
-    if a[:1] in (["echt"], ["nulmeting"]) and len(a) == 2:
-        dagen, prijs, maand = tabel(lees(a[1]))
-        if a[0] == "echt":
+    if a[:1] in (["echt"], ["ruw"], ["nulmeting"]) and len(a) == 2:
+        dagen, prijs, maand = tabel(lees(a[1]), () if a[0] == "ruw" else TIKFOUTEN)
+        if a[0] != "nulmeting":
             for naam in REGELS:
                 x = toets(prijs, maand, naam)
                 print(json.dumps(x | {"begin": str(dagen[beslisdagen(maand)[0]]), "eind": str(dagen[-1])}, ensure_ascii=False, default=float), flush=True)
