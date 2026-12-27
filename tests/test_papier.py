@@ -129,3 +129,28 @@ def test_p7_is_e62_gewichten():
     assert sum(gew.values()) in (pytest.approx(1.0), pytest.approx(0.25))
     with pytest.raises(ValueError):
         papier.gewichten_p7({n: [0.01] * 10 for n in papier.NAMEN})
+
+
+def test_p8_is_e256_gewichten():
+    np = pytest.importorskip("numpy")
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parents[1] / "onderzoek"))
+    import zeef_metalen as zm
+
+    for zaad in range(60):
+        r = np.random.default_rng(zaad).standard_normal((4, 300)) * 0.012
+        hist = {n: np.cumprod(np.r_[100.0, 1 + r[i]]) for i, n in enumerate(papier.NAMEN)}
+        verwacht = zm.gewichten_regel("E256", hist)
+        assert papier.gewichten_p8({n: list(r[i]) for i, n in enumerate(papier.NAMEN)}) == pytest.approx(verwacht)
+    with pytest.raises(ValueError):
+        papier.gewichten_p8({n: [0.01] * 10 for n in papier.NAMEN})
+
+
+def test_p8_meet_met_de_ruimere_lat(tmp_path):
+    for regel, waarden in {"mandje": (1000.0, 900.0, 1100.0), "P7": (1000.0, 920.0, 1200.0), "P8": (1000.0, 920.0, 1200.0)}.items():
+        for dag, w in zip(("2027-01-04", "2027-01-05", "2027-01-06"), waarden):
+            papier._voeg_toe(tmp_path / f"kasboek-{regel}.jsonl", {"dag": dag, "waarde": w})
+    uit = papier.meet(tmp_path)
+    assert uit["P8"]["rustig"] and not uit["P7"]["rustig"]  # val 8 tegen 10 procent: wel binnen 85, niet binnen 75 procent
